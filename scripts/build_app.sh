@@ -60,7 +60,9 @@ cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 if [[ -n "${JOY_HARNESS_VERSION:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${JOY_HARNESS_VERSION%%-*}" "$APP/Contents/Info.plist"
   if [[ "$JOY_HARNESS_VERSION" == *-* ]]; then
-    /usr/libexec/PlistBuddy -c "Add :JoyHarnessPrerelease string ${JOY_HARNESS_VERSION#*-}" "$APP/Contents/Info.plist"
+    /usr/bin/plutil -replace JoyHarnessPrerelease -string "${JOY_HARNESS_VERSION#*-}" "$APP/Contents/Info.plist"
+  elif /usr/bin/plutil -extract JoyHarnessPrerelease raw "$APP/Contents/Info.plist" >/dev/null 2>&1; then
+    /usr/bin/plutil -remove JoyHarnessPrerelease "$APP/Contents/Info.plist"
   fi
 fi
 if [[ -n "${JOY_HARNESS_BUILD:-}" ]]; then

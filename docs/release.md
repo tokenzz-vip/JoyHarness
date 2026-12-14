@@ -18,7 +18,7 @@ JoyHarness 的 macOS 安装包支持 Intel 与 Apple Silicon，最低系统版�
 
 ## 发布新版本
 
-1. 将准备发布的代码和工作流提交并推送到 GitHub，确认 CI 通过。将 `Sources/JoyHarness/Info.plist` 的展示版本同步到准备发布的版本，便于本机构建显示相同版本。正式发布的展示版本取自标签，构建号取自 Release 工作流的运行编号。
+1. 在 `Sources/JoyHarness/Info.plist` 中将 `CFBundleShortVersionString` 设为三段数字版本。预发布版另设 `JoyHarnessPrerelease`（例如 `alpha.1`），正式版移除该键。将准备发布的代码和工作流提交并推送到 GitHub，确认 CI 通过。Release 工作流按标签覆盖本机版本及预发布后缀，构建号取自工作流的运行编号。
 2. 在发布提交上创建并推送 `vMAJOR.MINOR.PATCH` 标签，例如 `v0.1.0`。预发布版追加 `-alpha.N`、`-beta.N` 或 `-rc.N`，序号从 1 开始，例如 `v0.5.0-beta.1`。
 
    ```bash
