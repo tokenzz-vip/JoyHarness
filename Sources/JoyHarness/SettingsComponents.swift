@@ -371,6 +371,7 @@ struct SettingsPanel<Content: View>: View {
 }
 
 struct SettingsStatus: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     let title: String
     let color: Color
     let fixedWidth: CGFloat?
@@ -385,7 +386,7 @@ struct SettingsStatus: View {
 
     init(success title: String) {
         self.title = title
-        self.color = SettingsStyle.Status.successText
+        self.color = SettingsStyle.Status.success
         self.fixedWidth = nil
         self.isSuccess = true
     }
@@ -394,11 +395,11 @@ struct SettingsStatus: View {
         HStack(spacing: 4) {
             if isSuccess {
                 Image(systemName: "checkmark.circle")
-                    .foregroundStyle(SettingsStyle.Status.success)
                     .accessibilityHidden(true)
             }
-            Text(title).foregroundStyle(color)
+            Text(title)
         }
+        .foregroundStyle(isSuccess && contrast == .increased ? SettingsStyle.Status.successText : color)
         .font(SettingsStyle.Typography.caption.weight(.medium))
         .lineLimit(1)
         .padding(.horizontal, 9).padding(.vertical, 5)

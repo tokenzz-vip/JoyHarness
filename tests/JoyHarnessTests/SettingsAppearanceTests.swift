@@ -42,7 +42,7 @@ final class SettingsAppearanceTests: XCTestCase {
                     checkContrast(SettingsStyle.switchOff, on: background, minimum: 3, "Off switch, \(name)")
                 }
                 checkContrast(SettingsStyle.Status.successText, on: SettingsStyle.Status.successBackground,
-                              minimum: 4.5, "Success badge, \(name)")
+                              minimum: 4.5, "Success badge with increased contrast, \(name)")
                 for status in [SettingsStyle.Status.successText, SettingsStyle.Status.warning, SettingsStyle.Status.error] {
                     for background in [panel, page, field] {
                         checkContrast(status, on: background, minimum: 4.5, "Status, \(name)")

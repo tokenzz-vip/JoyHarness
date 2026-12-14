@@ -192,9 +192,13 @@ final class DashboardLayoutTests: XCTestCase {
         model.configuration.profiles.append(contentsOf: [short, long])
         model.selectProfile(short.id)
         model.page = .profiles
-        // Keep the short fixture fully visible so only the long fixture needs a scroller.
-        let window = ApplicationDelegate.dashboardWindow(rootView: DashboardView(model: model),
-                                                          size: CGSize(width: 1120, height: 820))
+        // AppKit can shrink the window on small CI displays. Fix the dashboard's layout
+        // size so only the long profile needs a scroller.
+        let size = CGSize(width: 1120, height: 820)
+        let window = ApplicationDelegate.dashboardWindow(
+            rootView: DashboardView(model: model).frame(width: size.width, height: size.height),
+            size: size
+        )
         defer { window.close() }
         let view = try XCTUnwrap(window.contentView)
         window.orderFront(nil)

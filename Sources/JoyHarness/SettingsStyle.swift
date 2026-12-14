@@ -41,10 +41,10 @@ enum SettingsStyle {
     static let secondaryLabel = Color(nsColor: .adaptive(light: 0x555555, dark: 0xCCCCCC))
 
     enum Status {
-        // Keep the bright teal for symbols. Small labels need stronger contrast on the mint fill.
-        static let success = Color(nsColor: .adaptive(light: 0x1CAA93, dark: 0x40D3BA))
-        static let successText = Color(nsColor: .adaptive(light: 0x007664, dark: 0x5BE4CD))
-        static let successBackground = Color(nsColor: .adaptive(light: 0xD7F5EE, dark: 0x17443D))
+        static let success = Color(nsColor: .adaptive(light: 0x35C759, dark: 0x30D158))
+        static let successBackground = Color(nsColor: .adaptive(light: 0xE5F4E7, dark: 0x233D2A))
+        // Standalone labels and increased-contrast badges need stronger contrast.
+        static let successText = Color(nsColor: .adaptive(light: 0x14682E, dark: 0x89F4A2))
         static let warning = Color(nsColor: .adaptive(light: 0x814907, dark: 0xF7C273))
         static let error = Color(nsColor: .adaptive(light: 0xAE2635, dark: 0xFF9B9D))
     }

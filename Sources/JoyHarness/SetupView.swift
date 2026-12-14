@@ -278,7 +278,7 @@ struct SetupView: View {
                             .frame(width: 6, height: 6)
                         Text(status)
                             .font(SettingsStyle.Typography.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(model.selectedDeviceReady ? SettingsStyle.Status.successText : Color.secondary)
                     }
                 }
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
