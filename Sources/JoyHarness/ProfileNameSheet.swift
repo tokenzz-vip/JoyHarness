@@ -21,8 +21,7 @@ struct ProfileNameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 17, weight: .semibold))
+            SettingsPanelHeading(title: title, symbol: symbol)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
                     if !prefix.isEmpty {
@@ -40,7 +39,7 @@ struct ProfileNameSheet: View {
                 }
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)) }
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error { Text(error).font(.caption).foregroundStyle(SettingsStyle.Status.error) }
             }
             HStack {
                 Spacer()
@@ -53,6 +52,7 @@ struct ProfileNameSheet: View {
             }
         }
         .padding(SettingsStyle.pagePadding)
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 420)
     }
 }

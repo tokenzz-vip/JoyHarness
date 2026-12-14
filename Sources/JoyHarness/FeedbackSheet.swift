@@ -62,14 +62,18 @@ struct FeedbackSheet: View {
                 Text("已创建 Issue #\(issue.number)")
                 HStack {
                     Link("查看 GitHub Issue", destination: issue.url)
+                        .buttonStyle(SettingsLinkStyle())
                     Spacer()
-                    Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                    Button("完成") { dismiss() }
+                        .buttonStyle(SettingsActionButtonStyle(prominent: true))
+                        .keyboardShortcut(.defaultAction)
                 }
             } else {
                 form
             }
         }
         .padding(SettingsStyle.pagePadding)
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
         .interactiveDismissDisabled(isSubmitting)
@@ -120,14 +124,14 @@ struct FeedbackSheet: View {
                 .foregroundStyle(.secondary)
 
             if let message = feedback.validationMessage ?? error {
-                Text(message).foregroundStyle(.red)
+                Text(message).foregroundStyle(SettingsStyle.Status.error)
             } else if let browserStatus {
                 Text(browserStatus).foregroundStyle(.secondary)
             }
             HStack {
                 if isSubmitting {
                     ProgressView().controlSize(.small)
-                    Text("正在提交…").foregroundStyle(.secondary)
+                    Text("正在提交").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).disabled(isSubmitting)
@@ -138,6 +142,7 @@ struct FeedbackSheet: View {
                         openDraft(draft, feedback: feedback)
                     }
                 }
+                .buttonStyle(SettingsActionButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSubmitting || trimmedTitle.isEmpty || trimmedDescription.isEmpty || feedback.validationMessage != nil)
             }
@@ -147,7 +152,7 @@ struct FeedbackSheet: View {
 
     private func actionTitle(needsBodyPaste: Bool) -> String {
         if endpoint != nil { return "提交到 GitHub" }
-        return needsBodyPaste ? "复制正文并前往 GitHub" : "前往 GitHub…"
+        return needsBodyPaste ? "复制正文并前往 GitHub" : "前往 GitHub"
     }
 
     private func openDraft(_ draft: (url: URL, needsBodyPaste: Bool), feedback: IssueFeedback) {

@@ -12,6 +12,59 @@ struct MacroEditingTests {
         try body(DashboardModel(defaults: defaults, preview: true))
     }
 
+    @Test func replacingMacrosRefreshesNamesAndIndirectCycleChecks() {
+        withModel { model in
+            let leaf = ActionMacro(name: "末步")
+            let middle = ActionMacro(steps: [.init(mapping: .init(action: .macro, macroID: leaf.id))])
+            let root = ActionMacro(steps: [.init(mapping: .init(action: .macro, macroID: middle.id))])
+            let binding = ButtonMapping(action: .macro, macroID: leaf.id)
+            model.configuration.macros = [root, middle, leaf]
+            #expect(!model.canNestMacro(root.id, in: leaf.id))
+            #expect(model.mappingSummary(binding) == leaf.name)
+
+            var replacement = leaf
+            replacement.name = "新名称"
+            model.configuration.macros = [replacement, root, ActionMacro(id: middle.id)]
+            #expect(model.canNestMacro(root.id, in: leaf.id))
+            #expect(model.mappingSummary(binding) == replacement.name)
+            model.deleteMacro(leaf.id)
+            #expect(model.mappingSummary(binding) == binding.summary)
+        }
+    }
+
+    @Test func validationAndPlaybackCountEveryReferenceAndAllowSharedChildren() throws {
+        let child = ActionMacro(steps: Array(repeating: MacroStep(delay: 0.25), count: 49))
+        let call = MacroStep(mapping: .init(action: .macro, macroID: child.id), delay: 0.5)
+        var root = ActionMacro(steps: [call, call])
+        var config = Configuration()
+        config.macros = [root, child]
+        #expect(try config.validated() == config)
+        let plan = try MacroExecutionPlan(root, macros: config.macros)
+        #expect(plan.events.count == 98)
+        #expect(plan.events[49].offset == 12.75)
+        #expect(plan.duration == 25.5)
+
+        root.steps.append(.init())
+        config.macros = [root, child]
+        #expect(throws: Error.self) { try config.validated() }
+        #expect(throws: MacroExecutionError.tooManySteps) { try MacroExecutionPlan(root, macros: config.macros) }
+    }
+
+    @Test func invalidGraphsAreRejectedBeforeScheduling() throws {
+        var config = Configuration()
+        let first = ActionMacro()
+        let second = ActionMacro(steps: [.init(mapping: .init(action: .macro, macroID: first.id))])
+        let cycle = ActionMacro(id: first.id, steps: [.init(mapping: .init(action: .macro, macroID: second.id))])
+        config.macros = [first, first]
+        #expect(throws: Error.self) { try config.validated() }
+        config.macros = [cycle, second]
+        #expect(throws: Error.self) { try config.validated() }
+        #expect(throws: MacroExecutionError.circularReference) { try MacroExecutionPlan(cycle, macros: config.macros) }
+        config.macros = [second]
+        #expect(throws: Error.self) { try config.validated() }
+        #expect(throws: MacroExecutionError.missingReference) { try MacroExecutionPlan(second, macros: config.macros) }
+    }
+
     @Test func namesValidateAndEditsSaveImmediatelyWithoutChangingReferences() throws {
         try withModel { model in
             let id = try #require(model.addMacro(tagIDs: ["chatgpt", "claude"]))

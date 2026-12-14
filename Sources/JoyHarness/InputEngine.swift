@@ -71,6 +71,8 @@ final class GestureController {
 @MainActor
 final class InputEngine {
     static let reportTimeout: TimeInterval = 2
+    private static let stickTimeout: TimeInterval = 0.5
+    private static let pointerFramesPerSecond = 60.0
     private struct DeviceInput {
         var profile: JoyConProfile
         var snapshot: JoyConSnapshot
@@ -78,7 +80,8 @@ final class InputEngine {
     }
     private let gestures: GestureController
     private let now: () -> TimeInterval
-    private var devices: [String: DeviceInput] = [:]
+    // DashboardModel tracks all devices. Only the selected one enters the engine.
+    private var selectedInput: DeviceInput?
     private(set) var selectedDeviceID: String?
     private var suppressedButtons: Set<ControllerInput> = []
     private var inputCaptured = false
@@ -89,6 +92,7 @@ final class InputEngine {
     private var activeVoiceTap: ButtonMapping?
     private(set) var mouseButtonBindings = MouseButtonBindings()
     private var pausedMapping = RemoteMapping()
+    private var pausedStickSides: Set<JoyConSide> = []
     private var activeStickMode = StickMode.mapped
     private var stickModeRevision = 0
     private(set) var enabled = true
@@ -109,7 +113,7 @@ final class InputEngine {
     }
     func selectDevice(_ id: String?, baseline: JoyConSnapshot? = nil) {
         cancel()
-        devices.removeAll()
+        selectedInput = nil
         activeStickMode = .mapped
         selectedDeviceID = id
         suppressedButtons = baseline?.buttons ?? []
@@ -137,15 +141,15 @@ final class InputEngine {
         stickModeRevision += 1
         // Finish old direction gestures before accepting the new mode. A tilted
         // stick must return to center so this press cannot also move the pointer.
-        for (id, device) in Array(devices) where id == selectedDeviceID {
+        if let id = selectedDeviceID, let device = selectedInput {
             for input in ControllerInput.stickDirections(for: device.profile.side) {
                 gestures.cancel(source: .init(deviceID: id, input: input))
-                devices[id]?.snapshot.buttons.remove(input)
+                selectedInput?.snapshot.buttons.remove(input)
             }
             for input in [mouseButtonBindings.left, mouseButtonBindings.right].compactMap({ $0 }) {
                 gestures.cancel(source: .init(deviceID: id, input: input))
             }
-            devices[id]?.snapshot.stick = .init(x: centers[id]?.x ?? 2048, y: centers[id]?.y ?? 2048)
+            selectedInput?.snapshot.stick = .init(x: centers[id]?.x ?? 2048, y: centers[id]?.y ?? 2048)
             awaitingNeutralStick = true
             pointerRemainder = .zero
         }
@@ -160,13 +164,18 @@ final class InputEngine {
     func refreshPausedMapping() {
         guard !enabled else { return }
         pausedMapping = .init(buttons: profile.mapping.buttons.filter { $0.value.action == .toggleMode })
+        pausedStickSides = Set(JoyConSide.allCases.filter { side in
+            ControllerInput.stickDirections(for: side).contains { input in
+                Gesture.allCases.contains { pausedMapping[input, $0].action == .toggleMode }
+            }
+        })
     }
     func setInputCaptured(_ captured: Bool) {
         guard inputCaptured != captured else { return }
         inputCaptured = captured
         if captured {
             cancel()
-        } else if let id = selectedDeviceID, let snapshot = devices[id]?.snapshot {
+        } else if let id = selectedDeviceID, let snapshot = selectedInput?.snapshot {
             awaitingFirstReport = false
             suppressedButtons = snapshot.buttons.filter { !$0.isStickDirection }
             let stick = snapshot.stick.normalized(center: centers[id], deadzone: deadzone)
@@ -178,7 +187,7 @@ final class InputEngine {
         guard id == selectedDeviceID else { return }
         if inputCaptured {
             // Keep connection timeouts and the resume baseline current while the picker owns input.
-            devices[id] = .init(profile: profile, snapshot: snapshot, lastInput: now())
+            selectedInput = .init(profile: profile, snapshot: snapshot, lastInput: now())
             return
         }
         var snapshot = snapshot
@@ -186,23 +195,26 @@ final class InputEngine {
             suppressedButtons = snapshot.buttons
             awaitingFirstReport = false
         }
-        suppressedButtons.formIntersection(snapshot.buttons)
-        snapshot.buttons.subtract(suppressedButtons)
+        if !suppressedButtons.isEmpty {
+            suppressedButtons.formIntersection(snapshot.buttons)
+            snapshot.buttons.subtract(suppressedButtons)
+        }
         if awaitingNeutralStick {
             let vector = snapshot.stick.normalized(center: centers[id], deadzone: deadzone)
             if vector.x == 0 && vector.y == 0 { awaitingNeutralStick = false }
             else { snapshot.stick = .init(x: centers[id]?.x ?? 2048, y: centers[id]?.y ?? 2048) }
         }
-        let old = devices[id]?.snapshot.buttons ?? []
+        let old = selectedInput?.snapshot.buttons ?? []
         let mode = activeStickMode
-        let directionRecovery = !enabled && ControllerInput.stickDirections(for: profile.side).contains { input in
-            Gesture.allCases.contains { pausedMapping[input, $0].action == .toggleMode }
-        }
-        if mode == .mapped || directionRecovery {
+        if mode == .mapped || (!enabled && pausedStickSides.contains(profile.side)) {
             snapshot.buttons.formUnion(snapshot.stick.directions(side: profile.side, center: centers[id], deadzone: deadzone,
                                                                previous: old))
         }
-        devices[id] = .init(profile: profile, snapshot: snapshot, lastInput: now())
+        selectedInput = .init(profile: profile, snapshot: snapshot, lastInput: now())
+        if mode == .pointer && snapshot.stick.normalized(center: centers[id], deadzone: deadzone) == (0, 0) {
+            pointerRemainder = .zero
+        }
+        guard old != snapshot.buttons else { return }
         let revision = stickModeRevision
         for input in old.subtracting(snapshot.buttons) {
             guard !inputCaptured else { return }
@@ -227,8 +239,9 @@ final class InputEngine {
         }
     }
     func disconnect(_ id: String) {
-        gestures.cancel(deviceID: id); devices[id] = nil
+        gestures.cancel(deviceID: id)
         if id == selectedDeviceID {
+            selectedInput = nil
             endVoiceTap()
             pointerRemainder = .zero
             awaitingFirstReport = true; awaitingNeutralStick = true; suppressedButtons = []
@@ -250,25 +263,41 @@ final class InputEngine {
         activeVoiceTap = nil
         pulseVoiceShortcut(mapping)
     }
-    func tick() {
-        for (id, device) in Array(devices) {
-            guard enabled, !inputCaptured, now() - device.lastInput < 0.5 else {
-                pointerRemainder = .zero
-                if now() - device.lastInput >= 0.5 {
-                    for input in ControllerInput.stickDirections(for: device.profile.side) {
-                        gestures.cancel(source: .init(deviceID: id, input: input))
-                        devices[id]?.snapshot.buttons.remove(input)
-                    }
-                }
-                continue
+    func nextStickUpdate(at time: TimeInterval) -> TimeInterval? {
+        guard !inputCaptured, let id = selectedDeviceID, let device = selectedInput else { return nil }
+        let expiry = device.lastInput + Self.stickTimeout
+        if enabled, activeStickMode == .pointer {
+            let vector = device.snapshot.stick.normalized(center: centers[id], deadzone: deadzone)
+            if vector != (0, 0), expiry > time {
+                // Keep a fixed frame phase on the uptime clock, even after a delayed tick.
+                let rate = Self.pointerFramesPerSecond
+                let frame = (time * rate).rounded(.down) + 1
+                let deadline = frame / rate
+                // Multiplication and division can round back to the current time.
+                let nextFrame = deadline > time ? deadline : (frame + 1) / rate
+                return min(nextFrame, expiry)
             }
-            guard activeStickMode == .pointer else { continue }
+        }
+        return device.snapshot.buttons.contains(where: \.isStickDirection) ? expiry : nil
+    }
+
+    func tick() {
+        guard let id = selectedDeviceID, let device = selectedInput else { return }
+        let time = now()
+        if time >= device.lastInput + Self.reportTimeout {
+            // Release stale holds even if Bluetooth has yet to deliver a disconnect.
+            disconnect(id)
+            onStale?(id)
+        } else if time >= device.lastInput + Self.stickTimeout {
+            pointerRemainder = .zero
+            for input in ControllerInput.stickDirections(for: device.profile.side) {
+                gestures.cancel(source: .init(deviceID: id, input: input))
+                selectedInput?.snapshot.buttons.remove(input)
+            }
+        } else if enabled, !inputCaptured, activeStickMode == .pointer {
             let vector = device.snapshot.stick.normalized(center: centers[id], deadzone: deadzone)
             movePointer(x: vector.x * speed, y: -vector.y * speed)
         }
-        // Full input reports are periodic for both transports. Stop stale holds
-        // even when Bluetooth has not yet delivered a disconnect notification.
-        for (id, device) in Array(devices) where now() - device.lastInput >= Self.reportTimeout { disconnect(id); onStale?(id) }
     }
 
     private func movePointer(x: Double, y: Double) {

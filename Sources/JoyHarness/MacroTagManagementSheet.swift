@@ -25,6 +25,7 @@ struct MacroTagManagementSheet: View {
         }
         .font(SettingsStyle.Typography.body)
         .padding(SettingsStyle.pagePadding)
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 440)
     }
 
@@ -72,7 +73,9 @@ struct MacroTagManagementSheet: View {
             }
             HStack {
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("完成") { dismiss() }
+                    .buttonStyle(SettingsActionButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
             }
         }
     }
@@ -83,7 +86,7 @@ struct MacroTagManagementSheet: View {
             Spacer(minLength: 4)
             Button("改名") { edit(tag) }
                 .accessibilityLabel("修改「\(tag.name)」名称")
-            Button("删除…", role: .destructive) {
+            Button("删除", role: .destructive) {
                 error = nil
                 page = .delete(tag)
             }
@@ -124,6 +127,7 @@ struct MacroTagManagementSheet: View {
                         nameFocused = true
                     }
                 }
+                .buttonStyle(SettingsActionButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -161,7 +165,7 @@ struct MacroTagManagementSheet: View {
 
     @ViewBuilder private var errorMessage: some View {
         if let error {
-            Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(error).foregroundStyle(SettingsStyle.Status.error).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

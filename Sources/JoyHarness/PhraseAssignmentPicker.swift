@@ -23,8 +23,8 @@ struct PhraseAssignmentPicker: View {
                     .focused($searchFocused)
                     .accessibilityLabel("搜索常用语")
                 if !query.isEmpty {
-                    Button { query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("清除搜索")
+                    Button { query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill").frame(width: 20, height: 22) }
+                        .buttonStyle(SettingsInlineButtonStyle()).foregroundStyle(.secondary).help("清除搜索")
                 }
             }
             .padding(SettingsStyle.compactControlPadding)
@@ -69,7 +69,7 @@ struct PhraseAssignmentPicker: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(SettingsStyle.Typography.body.weight(.medium)).lineLimit(2)
                     if !preview.isEmpty {
-                        Text(preview).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(preview).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
@@ -77,8 +77,9 @@ struct PhraseAssignmentPicker: View {
             }
             .padding(SettingsStyle.compactControlPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selection == id ? colorMode.palette.selectionBackground : .clear, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(SettingsSidebarRowStyle(selected: selection == id))
+        .accessibilityAddTraits(selection == id ? .isSelected : [])
     }
 }

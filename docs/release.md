@@ -19,7 +19,7 @@ JoyHarness 的 macOS 安装包支持 Intel 与 Apple Silicon，最低系统版�
 ## 发布新版本
 
 1. 将准备发布的代码和工作流提交并推送到 GitHub，确认 CI 通过。将 `Sources/JoyHarness/Info.plist` 的展示版本同步到准备发布的版本，便于本机构建显示相同版本。正式发布的展示版本取自标签，构建号取自 Release 工作流的运行编号。
-2. 在发布提交上创建并推送 `vMAJOR.MINOR.PATCH` 标签，例如 `v0.1.0`。
+2. 在发布提交上创建并推送 `vMAJOR.MINOR.PATCH` 标签，例如 `v0.1.0`。预发布版追加 `-alpha.N`、`-beta.N` 或 `-rc.N`，序号从 1 开始，例如 `v0.5.0-beta.1`。
 
    ```bash
    git tag -a v0.1.0 -m "JoyHarness v0.1.0"
@@ -27,6 +27,8 @@ JoyHarness 的 macOS 安装包支持 Intel 与 Apple Silicon，最低系统版�
    ```
 
 3. 在 GitHub Actions 查看 **Release** 的运行结果。GitHub 会生成发布说明，工作流将附件上传到草稿，全部上传后公开版本。
+
+带预发布后缀的标签会标记为 GitHub Pre-release，并在签名更新源写入 `prerelease` 频道。正式版的固定下载地址保持不变。应用包的 `CFBundleShortVersionString` 只保留三段数字，后缀存入 `JoyHarnessPrerelease`，设置页和 Sparkle 更新提示展示完整版本。发布同一数字版本的正式版时使用无后缀的新标签，保持工作流构建号递增。
 
 如配置或公证失败，可在 **Actions → Release → Run workflow** 输入已经存在的标签重试。草稿只包含本次预期附件时可复用。若有其他草稿附件，请检查后再重试。已公开版本的附件应保留，后续修改使用新标签。
 
@@ -59,6 +61,6 @@ open .build/JoyHarness-preview.dmg
 
 向 `main` 推送或发起拉取请求时，CI 会在 `macos-15`（Apple Silicon）和 `macos-15-intel`（Intel）上分别运行测试并构建临时签名的预览 DMG。可在 Actions 运行记录下载 `JoyHarness-ci-macos-arm64` 和 `JoyHarness-ci-macos-x86_64`。正式安装包由 Release 工作流签名和公证。
 
-CI 和 Release 仅在 `macos-15-intel` 跳过两项会在可见窗口中渲染映射页 `Canvas` 的布局测试。该 runner 的 Metal 断言会中止测试进程。本机和 Apple Silicon runner 执行完整测试。见 [GitHub runner 问题记录](https://github.com/actions/runner-images/issues/15251)。
+CI 和 Release 在两个架构上运行完整的 Swift 测试，包含按键映射和切换至组合动作页面的布局检查。
 
 Release 在最终 DMG 完成签名、公证与 stapling 后生成更新源，并再次校验 DMG 内的更新地址、版本、最低系统版本、下载大小和 EdDSA 签名。任一检查失败时不会发布版本。详细配置与轮换说明见 [应用更新说明](docs/app-updates.md)。

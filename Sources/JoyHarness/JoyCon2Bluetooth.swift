@@ -7,6 +7,8 @@ final class JoyCon2Bluetooth: NSObject, ControllerTransport, @preconcurrency CBC
     private final class Session {
         let peripheral: CBPeripheral
         let profile: JoyConProfile
+        let id: String
+        let inputUUID: CBUUID
         let commands = CommandQueue()
         var command: CBCharacteristic?
         var notifications: Set<CBUUID> = []
@@ -14,9 +16,14 @@ final class JoyCon2Bluetooth: NSObject, ControllerTransport, @preconcurrency CBC
         var initialized = false
         var latest: JoyConSnapshot?
         var watchdog: DispatchWorkItem?
-        var id: String { "ble-\(peripheral.identifier.uuidString)" }
-        init(_ peripheral: CBPeripheral, _ profile: JoyConProfile) { self.peripheral = peripheral; self.profile = profile }
+        init(_ peripheral: CBPeripheral, _ profile: JoyConProfile) {
+            self.peripheral = peripheral
+            self.profile = profile
+            id = "ble-\(peripheral.identifier.uuidString)"
+            inputUUID = CBUUID(string: profile.inputCharacteristic)
+        }
     }
+    private static let replyUUID = CBUUID(string: JoyConProfile.reply)
     private var central: CBCentralManager?
     private var sessions: [UUID: Session] = [:]
     // A cancellation finishes asynchronously. Hold the identity until its terminal callback.
@@ -96,15 +103,14 @@ final class JoyCon2Bluetooth: NSObject, ControllerTransport, @preconcurrency CBC
         guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == CBUUID(string: JoyConProfile.service) }) else {
             fail(session, "未找到 Joy-Con 2 服务"); return
         }
-        peripheral.discoverCharacteristics([CBUUID(string: JoyConProfile.command), CBUUID(string: JoyConProfile.reply),
-                                             CBUUID(string: session.profile.inputCharacteristic)], for: service)
+        peripheral.discoverCharacteristics([CBUUID(string: JoyConProfile.command), Self.replyUUID, session.inputUUID], for: service)
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let session = sessions[peripheral.identifier], session.peripheral === peripheral else { return }
         guard error == nil, let chars = service.characteristics,
               let command = chars.first(where: { $0.uuid == CBUUID(string: JoyConProfile.command) }),
-              let reply = chars.first(where: { $0.uuid == CBUUID(string: JoyConProfile.reply) }),
-              let input = chars.first(where: { $0.uuid == CBUUID(string: session.profile.inputCharacteristic) }),
+              let reply = chars.first(where: { $0.uuid == Self.replyUUID }),
+              let input = chars.first(where: { $0.uuid == session.inputUUID }),
               command.properties.contains(.write) || command.properties.contains(.writeWithoutResponse),
               reply.properties.contains(.notify), input.properties.contains(.notify) else {
             fail(session, "手柄 GATT 特征不可用"); return
@@ -144,9 +150,9 @@ final class JoyCon2Bluetooth: NSObject, ControllerTransport, @preconcurrency CBC
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard error == nil, let session = sessions[peripheral.identifier], session.peripheral === peripheral, let data = characteristic.value else { return }
         let bytes = [UInt8](data)
-        if characteristic.uuid == CBUUID(string: JoyConProfile.reply), bytes.count >= 8 {
+        if characteristic.uuid == Self.replyUUID, bytes.count >= 8 {
             session.commands.reply(command: bytes[0], subcommand: bytes[3], success: bytes[1] & 1 != 0)
-        } else if characteristic.uuid == CBUUID(string: session.profile.inputCharacteristic),
+        } else if characteristic.uuid == session.inputUUID,
                   let snapshot = JoyConDecoder.secondGeneration(bytes, side: session.profile.side) {
             session.latest = snapshot; session.commands.inputReceived()
             if session.initialized { deliver(snapshot, session: session) }
@@ -154,6 +160,7 @@ final class JoyCon2Bluetooth: NSObject, ControllerTransport, @preconcurrency CBC
     }
     private func deliver(_ snapshot: JoyConSnapshot, session: Session) {
         session.watchdog?.cancel()
+        session.watchdog = nil
         onDevice?(.init(id: session.id, profile: session.profile, status: "已连接 · Bluetooth LE", ready: true, battery: snapshot.battery))
         onInput?(session.id, session.profile, snapshot)
     }

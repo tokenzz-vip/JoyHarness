@@ -12,6 +12,7 @@ struct ControllerDeviceMenu<Label: View>: View {
         label
             .accessibilityHidden(true)
             .overlay { ControllerDeviceMenuAnchor(model: model) }
+            .modifier(SettingsMenuField())
     }
 }
 
@@ -39,7 +40,7 @@ enum ControllerDeviceMenuContent {
         paragraph.tabStops = [NSTextTab(textAlignment: .right, location: ceil(titleWidth) + 26)]
         func styledTitle(_ name: String, connected: Bool) -> NSAttributedString {
             let title = NSMutableAttributedString(string: name + "\t●", attributes: [.font: font, .paragraphStyle: paragraph])
-            title.addAttributes([.foregroundColor: connected ? NSColor.systemGreen : NSColor.systemGray,
+            title.addAttributes([.foregroundColor: connected ? NSColor(SettingsStyle.Status.success) : NSColor.systemGray,
                                  .font: NSFont.systemFont(ofSize: 9), .baselineOffset: 1],
                                 range: NSRange(location: title.length - 1, length: 1))
             return title
@@ -79,9 +80,10 @@ private struct ControllerDeviceMenuAnchor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.openMenu(_:)))
+        let button = SettingsMenuButton(title: "", target: context.coordinator, action: #selector(Coordinator.openMenu(_:)))
         button.isBordered = false
         button.isTransparent = true
+        button.focusRingType = .exterior
         button.setAccessibilityRole(.popUpButton)
         button.setAccessibilityHelp("选择唯一生效的手柄")
         return button
@@ -89,6 +91,7 @@ private struct ControllerDeviceMenuAnchor: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.model = model
+        button.isEnabled = context.environment.isEnabled
         button.setAccessibilityLabel("更换手柄，当前：\(model.controllerTitle)")
         button.setAccessibilityValue(model.controllerConnectionStatus)
     }

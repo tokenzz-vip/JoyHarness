@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to release (for example v0.1.0)
+        description: Existing version tag to release (for example v0.5.0 or v0.5.0-beta.1)
         required: true
         type: string
 
@@ -57,8 +57,8 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo '::error::Release tags must use vMAJOR.MINOR.PATCH.'
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+            echo '::error::Expected vMAJOR.MINOR.PATCH optionally followed by -alpha.N, -beta.N or -rc.N.'
             exit 1
           fi
           for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD \
@@ -87,8 +87,6 @@ jobs:
           swift --version
 
       - name: Run native checks
-        env:
-          JOY_HARNESS_SKIP_CANVAS_LAYOUT_TESTS: ${{ matrix.runner == 'macos-15-intel' && '1' || '0' }}
         run: scripts/test_all.sh
 
       - name: Import signing certificate and notarization credentials
@@ -134,7 +132,7 @@ jobs:
         run: |
           scripts/build_app.sh "$APP_PATH" distribution
           test "$(lipo -archs "$APP_PATH/Contents/MacOS/JoyHarness")" = "$JOY_HARNESS_ARCH"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")" = "$JOY_HARNESS_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")" = "${JOY_HARNESS_VERSION%%-*}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")" = "$JOY_HARNESS_BUILD"
           signature="$(codesign --display --verbose=4 "$APP_PATH" 2>&1)"
           if ! grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$signature"; then
@@ -262,4 +260,8 @@ jobs:
             gh release create "$RELEASE_TAG" "${assets[@]}" --draft --verify-tag \
               --title "JoyHarness $RELEASE_TAG" --generate-notes
           fi
-          gh release edit "$RELEASE_TAG" --draft=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false
+          fi

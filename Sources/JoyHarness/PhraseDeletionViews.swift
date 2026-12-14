@@ -30,6 +30,7 @@ struct PhraseDeletionConfirmationSheet: View {
                 Button("仍然删除", role: .destructive) { model.confirmPhraseDeletion(deletion.id) }
             }
         }
+        .buttonStyle(SettingsActionButtonStyle())
         .padding(SettingsStyle.pagePadding).frame(width: 528)
     }
 }
@@ -49,9 +50,9 @@ struct PhraseDeletionUndoBar: View {
                 .controlSize(.small)
                 .help("恢复最近删除的常用语、顺序及分配；本次运行内可连续撤销")
             Button { model.phraseDeletionUndoStack.removeAll() } label: {
-                Image(systemName: "xmark").font(SettingsStyle.Typography.caption)
+                Image(systemName: "xmark").font(SettingsStyle.Typography.caption).frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .buttonStyle(SettingsInlineButtonStyle()).foregroundStyle(.secondary)
             .help("关闭删除撤销提示").accessibilityLabel("关闭删除撤销提示")
         }
         .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, 12)

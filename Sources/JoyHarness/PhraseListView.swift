@@ -43,7 +43,7 @@ struct PhraseListView: NSViewRepresentable {
     }
 
     private final class PhraseTableRowView: NSTableRowView {
-        var selectionFill = AppColorMode.iris.palette.selectionFill
+        var selectionFill = AppColorMode.defaultMode.palette.selectionFill
 
         override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 
@@ -67,7 +67,7 @@ struct PhraseListView: NSViewRepresentable {
         private var parent: PhraseListView
         private var rows: [Row] = []
         private var updating = false
-        private var colorMode = AppColorMode.iris
+        private var colorMode = AppColorMode.defaultMode
 
         init(parent: PhraseListView) { self.parent = parent }
 
@@ -128,7 +128,7 @@ struct PhraseListView: NSViewRepresentable {
             if !item.preview.isEmpty {
                 let preview = NSTextField(wrappingLabelWithString: item.preview)
                 preview.font = .systemFont(ofSize: 11)
-                preview.textColor = .secondaryLabelColor
+                preview.textColor = NSColor(SettingsStyle.secondaryLabel)
                 preview.maximumNumberOfLines = 1
                 preview.lineBreakMode = .byTruncatingTail
                 preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

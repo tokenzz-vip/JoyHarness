@@ -62,7 +62,7 @@ struct MacroActionEditor: View {
                     Text(draft.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "尚未选择 App")
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                     Spacer()
-                    Button("选择 App…") {
+                    Button("选择 App") {
                         let panel = NSOpenPanel(); panel.allowedContentTypes = [.application]
                         panel.directoryURL = URL(fileURLWithPath: "/Applications")
                         if panel.runModal() == .OK { draft.applicationPath = panel.url?.path }
@@ -83,7 +83,7 @@ struct MacroActionEditor: View {
                         .font(SettingsStyle.Typography.body).frame(height: 80)
                         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)) }
                 }
-                Button("管理常用语") { model.page = .phrases }.buttonStyle(.link).font(.caption)
+                Button("管理常用语") { model.page = .phrases }.buttonStyle(SettingsLinkStyle()).font(.caption)
             }
             if draft.action == .macro {
                 MacroReferencePicker(referenceID: Binding(get: { draft.macroID?.uuidString }, set: { draft.macroID = $0.flatMap(UUID.init(uuidString:)) }),

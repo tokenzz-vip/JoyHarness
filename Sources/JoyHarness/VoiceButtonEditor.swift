@@ -21,21 +21,23 @@ struct VoiceButtonEditor: View {
     }
 
     var body: some View {
+        let outline = RoundedRectangle(cornerRadius: 20, style: .continuous)
         VStack(spacing: 0) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 Image(systemName: input.symbol)
                     .font(.system(size: 22)).foregroundStyle(colorMode.palette.selectionTint)
                     .frame(width: 44, height: 44)
-                    .background(colorMode.palette.selectionTint.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+                    .background(colorMode.palette.selectionBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(input.label) · 语音模式").font(SettingsStyle.Typography.dialogTitle)
-                    Text("固定语音触发 · 对当前手柄型号的所有方案和 Harness 生效")
+                    Text("此语音按键适用于当前手柄型号的所有方案。")
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(SettingsStyle.pagePadding)
+            .padding(.horizontal, SettingsStyle.pagePadding)
+            .padding(.vertical, SettingsStyle.Spacing.groups)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
@@ -43,9 +45,6 @@ struct VoiceButtonEditor: View {
                         .font(.callout).foregroundStyle(.secondary)
 
                     VoiceButtonModeOptions(button: $draft)
-
-                    Text("点按模式需与语音工具的点按快捷键一致。")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(SettingsStyle.pagePadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,16 +65,20 @@ struct VoiceButtonEditor: View {
                 .accessibilityIdentifier("mapping-editor-save")
                 .disabled(!scopeMatches)
             }
-            .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, 16)
+            .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, SettingsStyle.Spacing.controls)
         }
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 560, height: 560)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(SettingsStyle.pageBackground)
+        .clipShape(outline)
+        .overlay { outline.strokeBorder(Color.primary.opacity(0.14)).allowsHitTesting(false) }
         .onAppear { model.beginEditing() }
         .onDisappear { model.endEditing() }
     }
 }
 
 struct VoiceButtonModeOptions: View {
+    @Environment(\.appColorMode) private var colorMode
     @Binding var button: VoiceButton
     var sideBySide = false
 
@@ -95,21 +98,25 @@ struct VoiceButtonModeOptions: View {
     private func modeCard(_ mode: VoiceTriggerMode, detail: String, keys: Binding<Set<VoiceShortcutKey>>) -> some View {
         let selected = button.mode == mode
         return VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-            HStack {
-                Button { if !selected { button.mode = mode } } label: {
-                    Label(mode.title, systemImage: selected ? "largecircle.fill.circle" : "circle")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                Spacer()
+            Button { if !selected { button.mode = mode } } label: {
+                Label(mode.title, systemImage: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(selected ? colorMode.palette.selectionTint : Color.primary)
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             }
+            .buttonStyle(SettingsInlineButtonStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
             Text(detail).font(.caption).foregroundStyle(.secondary)
             VoiceShortcutPicker(mode: mode, keys: keys)
             Text(mode == .hold ? "选择一个按键。" : "选择一个按键，或两个不同按键的组合。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(SettingsStyle.controlPadding)
-        .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                .strokeBorder(selected ? colorMode.palette.graphicTint : SettingsStyle.workspaceDivider)
+                .allowsHitTesting(false)
+        }
     }
 }

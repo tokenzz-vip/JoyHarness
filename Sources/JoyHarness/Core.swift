@@ -23,12 +23,11 @@ struct JoyConProfile: Equatable, Identifiable {
         guard vendor == vendorID else { return nil }
         return all.first { $0.generation == .first && $0.productID == product }
     }
+    private static let advertisementPrefix = Data([0x53, 0x05, 1, 0, 3, 0x7e, 0x05])
     /// CoreBluetooth includes the 2-byte company ID in manufacturer data.
     static func advertisement(_ data: Data?) -> Self? {
-        guard let data else { return nil }
-        let b = [UInt8](data)
-        guard b.count >= 9, Array(b[0..<7]) == [0x53, 0x05, 1, 0, 3, 0x7e, 0x05] else { return nil }
-        let product = Int(b[7]) | Int(b[8]) << 8
+        guard let data, data.count >= 9, data.starts(with: advertisementPrefix) else { return nil }
+        let product = Int(data[data.startIndex + 7]) | Int(data[data.startIndex + 8]) << 8
         return all.first { $0.generation == .second && $0.productID == product }
     }
     static let service = "ab7de9be-89fe-49ad-828f-118f09df7fd0"
@@ -400,28 +399,43 @@ struct Configuration: Codable, Equatable {
 
     func validated() throws -> Self {
         guard version == 1, !profiles.isEmpty, profiles.count <= 100 + DefaultKeyProfiles.presetIDs.count,
-              profiles.filter({ !DefaultKeyProfiles.presetIDs.contains($0.id) }).count <= 100,
-              Set(profiles.map(\.id)).count == profiles.count,
+              phrases.count <= 500, harnesses.count <= 500 + HarnessApplication.defaults.count
+        else { throw ConfigurationError.invalid }
+        let library = MacroLibrary(macros)
+        func validMapping(_ mapping: ButtonMapping) -> Bool {
+            guard mapping.voiceShortcut == nil else { return false }
+            switch mapping.action {
+            case .voiceShortcut: return false
+            case .macro:
+                guard let id = mapping.macroID else { return false }
+                return library.contains(id)
+            case .recordedShortcut: return mapping.shortcut.map { $0.keyCode <= 127 } ?? false
+            case .openApplication: return mapping.applicationPath?.hasPrefix("/") == true
+            case .phrase: return mapping.text?.isEmpty == false
+            default: return true
+            }
+        }
+        let profileIDs = Set(profiles.map(\.id))
+        let phraseIDs = Set(phrases.map(\.id))
+        guard profiles.filter({ !DefaultKeyProfiles.presetIDs.contains($0.id) }).count <= 100,
+              profileIDs.count == profiles.count,
               macroPresetsVersion == nil || macroPresetsVersion! >= 0,
               profilePresetsVersion == nil || profilePresetsVersion! >= 0,
               (phrasePresetsVersion ?? 0) >= 0,
-              harnesses.count <= 500 + HarnessApplication.defaults.count,
               harnesses.filter({ !$0.isBuiltIn }).count <= 500,
-              Set(macros.map(\.id)).count == macros.count,
+              library.hasUniqueIDs,
               Set(harnesses.map(\.id)).count == harnesses.count,
               deadzone.isFinite, (0.05...0.6).contains(deadzone),
               pointerSpeed.isFinite, (1...40).contains(pointerSpeed),
-              defaultProfileID == nil || profiles.contains(where: { $0.id == defaultProfileID }),
+              defaultProfileID.map(profileIDs.contains) ?? true,
               Set(harnesses.map(\.canonicalBundleID)).count == harnesses.count,
-              harnesses.allSatisfy({ h in profiles.contains { $0.id == h.profileID } }),
-              Set(phrases.map(\.id)).count == phrases.count,
-              phrases.count <= 500,
-              Set(phraseAssignments.slots.values).isSubset(of: Set(phrases.map(\.id))),
+              harnesses.allSatisfy({ profileIDs.contains($0.profileID) }),
+              phraseIDs.count == phrases.count,
+              phraseAssignments.slots.values.allSatisfy(phraseIDs.contains),
               phraseAssignments.slots.keys.allSatisfy({ key in PhraseAssignments.inputs.contains(where: { $0.rawValue == key }) }),
               profiles.allSatisfy({ $0.mapping.buttons.values.allSatisfy(validMapping) }),
-              Set(globalButtons.keys) == Set(JoyConProfile.all.map(\.id)),
-              Set(voiceButtons.keys) == Set(globalButtons.keys),
-              voiceButtons.values.allSatisfy({ (1...2).contains($0.tapKeys.count) }),
+              globalButtons.count == JoyConProfile.all.count,
+              voiceButtons.count == JoyConProfile.all.count,
               mouseButtons.allSatisfy({ key, bindings in
                   guard let profile = JoyConProfile.all.first(where: { $0.id == key }) else { return false }
                   let global = Set(globalButtons[profile.id, default: []].compactMap(\.input))
@@ -430,35 +444,28 @@ struct Configuration: Codable, Equatable {
                   return Set(selected).count == selected.count && selected.allSatisfy(available.contains)
               }),
               JoyConProfile.all.allSatisfy({ profile in
-                  guard let buttons = globalButtons[profile.id], buttons.first?.input != nil else { return false }
+                  let id = profile.id
+                  guard let buttons = globalButtons[id], buttons.first?.input != nil,
+                        let voice = voiceButtons[id], (1...2).contains(voice.tapKeys.count) else { return false }
                   let inputs = buttons.compactMap(\.input)
-                  if let voice = voiceButtons[profile.id]?.input, !voiceInputChoices(for: profile).contains(voice) {
+                  if let input = voice.input, !voiceInputChoices(for: profile).contains(input) {
                       return false
                   }
+                  let physicalInputs = profile.physicalInputs
                   return Set(buttons.map(\.id)).count == buttons.count
                       && Set(inputs).count == inputs.count
-                      && Set(inputs).isSubset(of: Set(profile.physicalInputs))
+                      && inputs.allSatisfy(physicalInputs.contains)
                       && buttons.allSatisfy { $0.actions.values.allSatisfy(validMapping) }
               }),
               macros.allSatisfy({ $0.steps.count <= 100 && $0.steps.allSatisfy {
                   $0.delay.isFinite && (0...30).contains($0.delay) && validMapping($0.mapping)
-              } && (try? MacroExecutionPlan($0, macros: macros)) != nil }),
+              } }),
+              (try? library.validate()) != nil,
               centers.values.allSatisfy({ (0...4095).contains($0.x) && (0...4095).contains($0.y) })
         else { throw ConfigurationError.invalid }
         var result = self
         result.customMacroTags = try MacroTag.validatedCustomTags(customMacroTags)
         return result
-    }
-    private func validMapping(_ mapping: ButtonMapping) -> Bool {
-        guard mapping.voiceShortcut == nil else { return false }
-        switch mapping.action {
-        case .voiceShortcut: return false
-        case .macro: return macros.contains { $0.id == mapping.macroID }
-        case .recordedShortcut: return mapping.shortcut.map { $0.keyCode <= 127 } ?? false
-        case .openApplication: return mapping.applicationPath?.hasPrefix("/") == true
-        case .phrase: return mapping.text?.isEmpty == false
-        default: return true
-        }
     }
     enum ConfigurationError: LocalizedError { case invalid
         var errorDescription: String? { "配置格式无效，或包含越界参数 / 无效的方案引用。" }

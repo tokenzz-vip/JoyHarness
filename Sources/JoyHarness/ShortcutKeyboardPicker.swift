@@ -313,7 +313,7 @@ struct ShortcutKeyboardPicker: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(colorMode.palette.selectionTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                    .background(colorMode.palette.selectionBackground, in: RoundedRectangle(cornerRadius: 5))
                     .accessibilityLabel("当前选择")
                     .accessibilityValue(shortcut.label)
                     .help(shortcut.label)
@@ -366,15 +366,15 @@ struct ShortcutKeyboardPicker: View {
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 3)
                 .frame(width: width, height: 25)
-                .background(selected ? colorMode.palette.selectionBackground : Color.primary.opacity(0.045),
+                .background(selected ? colorMode.palette.selectionBackground : SettingsStyle.controlFill,
                             in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(selected ? colorMode.palette.selectionTint : Color.primary.opacity(0.10))
+                        .strokeBorder(selected ? colorMode.palette.selectionTint : SettingsStyle.controlBorder)
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SettingsInlineButtonStyle())
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(name)

@@ -50,6 +50,12 @@ def validate(feed, archive, tag, repository, architecture):
     if len(items) != 1:
         raise ValueError("The release feed must contain exactly one update")
     item = items[0]
+    version, _, prerelease = tag.removeprefix("v").partition("-")
+    if info.get("CFBundleShortVersionString") != version or info.get("JoyHarnessPrerelease", "") != prerelease:
+        raise ValueError("App version differs from release tag")
+    expected_channel = "prerelease" if prerelease else None
+    if item.findtext("s:channel", namespaces=ns) != expected_channel:
+        raise ValueError("Appcast channel differs from release tag")
     enclosure = item.find("enclosure")
     if enclosure is None:
         raise ValueError("Missing update enclosure")
@@ -64,8 +70,6 @@ def validate(feed, archive, tag, repository, architecture):
     for key, value in expected.items():
         if item.findtext(key, namespaces=ns) != value:
             raise ValueError(f"Appcast {key} differs from the shipped application")
-    if info["CFBundleShortVersionString"] != tag.removeprefix("v"):
-        raise ValueError("App version differs from release tag")
     if enclosure.get("length") != str(Path(archive).stat().st_size):
         raise ValueError("Update archive size mismatch")
     url = f"https://github.com/{repository}/releases/download/{tag}/{Path(archive).name}"

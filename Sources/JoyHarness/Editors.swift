@@ -8,23 +8,20 @@ struct HarnessesPage: View {
     @State private var runningApplications: [NSRunningApplication] = []
     var body: some View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
-            SettingsPanel {
-                HStack(spacing: SettingsStyle.Spacing.inline) {
-                    HarnessIcon(size: 15).foregroundStyle(.secondary)
-                    Text("应用 Harness").font(SettingsStyle.Typography.panelTitle)
+            SettingsPanel(spacing: SettingsStyle.Spacing.controls) {
+                HStack {
+                    HarnessIcon(size: 16).foregroundStyle(SettingsStyle.secondaryLabel)
+                    Text("应用列表").font(SettingsStyle.Typography.panelTitle)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button("添加应用", systemImage: "plus", action: model.addHarness).buttonStyle(SettingsActionButtonStyle(prominent: true))
+                    Button("添加应用", systemImage: "plus", action: model.addHarness)
+                        .buttonStyle(SettingsActionButtonStyle(prominent: true))
                 }
-                Text("当前手柄：\(model.controllerProfile.name)。应用成为前台时自动使用其绑定方案，同一方案可绑定多个 Harness。")
-                    .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                Text("当前手柄为 \(model.controllerProfile.name)。切换到已启用的应用时，自动使用对应的键位方案。")
+                    .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryLabel)
                 if model.configuration.harnesses.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "app.connected.to.app.below.fill").font(.system(size: 32)).foregroundStyle(.tertiary)
-                        Text("为应用创建 Harness").font(.headline)
-                        Text("浏览器使用导航按键，演示软件使用翻页按键。")
-                            .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
-                        Button("选择一个应用…", action: model.addHarness)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 35)
+                    SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "暂无应用绑定",
+                                  detail: "添加应用后，可以为它单独选择键位方案。")
                 }
                 ForEach($model.configuration.harnesses) { $binding in
                     let url = binding.installedApplicationURL
@@ -43,43 +40,45 @@ struct HarnessesPage: View {
                         .frame(width: 40, height: 40)
                         .opacity(binding.enabled ? 1 : 0.45)
                         .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 7) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(binding.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                             HStack(spacing: 5) {
-                                Circle().fill(binding.enabled && running ? Color.green : Color.secondary)
+                                Circle().fill(binding.enabled && running ? SettingsStyle.Status.success : Color.secondary)
                                     .frame(width: 5, height: 5).accessibilityHidden(true)
                                 Text(status)
                                 if binding.isBuiltIn { Text("· 内置") }
-                            }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                            }.font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
                         }
                         Spacer(minLength: 12)
-                        Picker("按键方案", selection: $binding.profileID) {
+                        Picker("\(binding.name) 的键位方案", selection: $binding.profileID) {
                             ForEach(model.configuration.profiles) { Text($0.name).tag($0.id) }
-                        }.labelsHidden().frame(width: 190)
-                        Button("编辑方案") { model.selectProfile(binding.profileID); model.page = .mapping }.controlSize(.small)
-                        Toggle("启用 \(binding.name) Harness", isOn: $binding.enabled)
+                        }.labelsHidden().frame(width: 210)
+                        Button("编辑方案") { model.selectProfile(binding.profileID); model.page = .mapping }
+                            .controlSize(.small)
+                            .accessibilityLabel("编辑 \(binding.name) 的键位方案")
+                        Toggle("启用 \(binding.name) 的应用绑定", isOn: $binding.enabled)
                             .labelsHidden().toggleStyle(SettingsSwitchStyle()).controlSize(.small)
                         Menu {
                             Button("打开应用") { if let url { NSWorkspace.shared.open(url) } }.disabled(url == nil)
                             if !binding.isBuiltIn {
                                 Divider()
-                                Button("移除 Harness…", role: .destructive) { removing = binding }
+                                Button("移除应用绑定", role: .destructive) { removing = binding }
                             }
                         } label: { Image(systemName: "ellipsis").frame(width: 18) }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             .accessibilityLabel("\(binding.name) 的更多操作")
-                    }.padding(.vertical, 5)
+                    }.padding(.vertical, 2)
                 }
             }
-            Label("停用会保留方案绑定；移除 Harness 后，按键方案仍会保留。", systemImage: "info.circle")
+            Label("停用可暂时关闭自动切换。移除绑定会保留键位方案。", systemImage: "info.circle")
                 .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: refreshApplications)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshApplications() }
-        .confirmationDialog("移除应用 Harness？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { binding in
-            Button("移除 Harness", role: .destructive) { model.configuration.harnesses.removeAll { $0.id == binding.id }; removing = nil }
+        .confirmationDialog("移除应用绑定？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { binding in
+            Button("移除应用绑定", role: .destructive) { model.configuration.harnesses.removeAll { $0.id == binding.id }; removing = nil }
             Button("取消", role: .cancel) { removing = nil }
         } message: { binding in Text("将解除「\(binding.name)」的方案绑定，保留按键方案。") }
     }
@@ -169,7 +168,10 @@ struct MappingEditor: View {
             && scope.globalButtonID == model.globalButton(for: input)?.id
             && (scope.globalButtonID != nil || scope.profileID == model.selectedProfileID)
     }
+    private var hasIncompleteAction: Bool { !actions.values.allSatisfy(\.isComplete) }
+
     var body: some View {
+        let outline = RoundedRectangle(cornerRadius: 20, style: .continuous)
         VStack(spacing: 0) {
             if let binding = keyboardShortcut {
                 ShortcutKeyboardPicker(shortcut: binding.wrappedValue, onCancel: { keyboardShortcut = nil }) { selection in
@@ -181,6 +183,10 @@ struct MappingEditor: View {
                 mappingForm
             }
         }
+        .buttonStyle(SettingsActionButtonStyle())
+        .background(SettingsStyle.pageBackground)
+        .clipShape(outline)
+        .overlay { outline.strokeBorder(Color.primary.opacity(0.14)).allowsHitTesting(false) }
         .onChange(of: appearsActive) { _, active in
             if !active { keyboardShortcut = nil }
         }
@@ -200,7 +206,7 @@ struct MappingEditor: View {
                 Image(systemName: input.symbol)
                     .font(.system(size: 22)).foregroundStyle(colorMode.palette.selectionTint)
                     .frame(width: 44, height: 44)
-                    .background(colorMode.palette.selectionTint.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+                    .background(colorMode.palette.selectionBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(input.label) · \(gesture.label)").font(SettingsStyle.Typography.dialogTitle)
@@ -210,6 +216,7 @@ struct MappingEditor: View {
                 Spacer(minLength: 0)
             }
             .padding(SettingsStyle.pagePadding)
+            .background(SettingsStyle.panelBackground)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
@@ -233,27 +240,33 @@ struct MappingEditor: View {
                 .padding(SettingsStyle.pagePadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(.hidden)
             Divider()
             HStack {
                 Button("清除动作") { actions[gesture] = .init() }
-                Spacer()
+                    .accessibilityIdentifier("mapping-editor-clear")
                 if !scopeMatches {
                     Text("手柄或方案已切换，请重新打开编辑。")
                         .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                } else if hasIncompleteAction {
+                    Text("请补充所选动作的设置。")
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                 }
+                Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("mapping-editor-cancel")
                 Button("保存") {
                     let changes = actions.filter { scope.original[$0.key] != $0.value }
                     if !changes.isEmpty { model.saveMappings(changes, input: input) }
                     dismiss()
                 }
                 .buttonStyle(SettingsActionButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                .disabled(!scopeMatches || !actions.values.allSatisfy(\.isComplete))
+                .accessibilityIdentifier("mapping-editor-save")
+                .disabled(!scopeMatches || hasIncompleteAction)
             }
             .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, SettingsStyle.Spacing.groups)
         }
-        .frame(width: 560, height: 420)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .frame(width: 560, height: draft.wrappedValue.action == .macro ? 460 : 420)
     }
 }
 
@@ -300,7 +313,7 @@ struct ActionFields: View {
                 HStack {
                     Text(mapping.applicationPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "尚未选择应用").font(.system(size: 12))
                     Spacer()
-                    Button("选择…") {
+                    Button("选择") {
                         let panel = NSOpenPanel(); panel.allowedContentTypes = [.application]
                         panel.directoryURL = URL(fileURLWithPath: "/Applications")
                         if panel.runModal() == .OK { mapping.applicationPath = panel.url?.path }

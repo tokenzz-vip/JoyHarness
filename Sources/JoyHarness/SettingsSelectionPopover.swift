@@ -13,7 +13,7 @@ struct SettingsSelectionPopover<Label: View, Content: View>: View {
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (CGFloat, @escaping () -> Void) -> Content
     @State private var isPresented = false
-    @State private var hovering = false
+    @State private var isFocused = false
 
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
@@ -29,18 +29,13 @@ struct SettingsSelectionPopover<Label: View, Content: View>: View {
         .font(SettingsStyle.Typography.body)
         .padding(.horizontal, SettingsStyle.Spacing.inline)
         .frame(height: 28)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-        .overlay {
-            RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.primary.opacity(isPresented || hovering ? 0.22 : 0.12))
-        }
-        .onHover { hovering = $0 }
         .accessibilityHidden(true)
         .overlay {
-            SettingsSelectionPopoverAnchor(isPresented: $isPresented,
+            SettingsSelectionPopoverAnchor(isPresented: $isPresented, isFocused: $isFocused,
                     accessibilityLabel: accessibilityLabel, accessibilityValue: accessibilityValue ?? title,
                     accessibilityHelp: accessibilityHelp, identifier: identifier, colorMode: colorMode, content: content)
         }
+        .modifier(SettingsMenuField(isOpen: isPresented || isFocused))
     }
 }
 
@@ -61,6 +56,7 @@ extension SettingsSelectionPopover where Label == Text {
 @MainActor
 private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
+    @Binding var isFocused: Bool
     let accessibilityLabel: String
     let accessibilityValue: String
     let accessibilityHelp: String
@@ -71,9 +67,14 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
     func makeCoordinator() -> Coordinator { Coordinator(configuration: self) }
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.toggle(_:)))
+        let button = SettingsMenuButton(title: "", target: context.coordinator, action: #selector(Coordinator.toggle(_:)))
         button.isBordered = false
         button.isTransparent = true
+        button.focusRingType = .none
+        button.onFocusChange = { [weak coordinator = context.coordinator] focused in
+            // Disabling the button during a SwiftUI update can resign first responder.
+            DispatchQueue.main.async { coordinator?.configuration.isFocused = focused }
+        }
         button.identifier = NSUserInterfaceItemIdentifier(identifier)
         button.setAccessibilityRole(.popUpButton)
         button.setAccessibilityHelp(accessibilityHelp)
@@ -82,6 +83,7 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.configuration = self
+        button.isEnabled = context.environment.isEnabled
         button.setAccessibilityLabel(accessibilityLabel)
         button.setAccessibilityValue(accessibilityValue)
     }
@@ -99,7 +101,7 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
     final class Coordinator: NSObject, NSPopoverDelegate {
         var configuration: SettingsSelectionPopoverAnchor<Content>
         let popover = NSPopover()
-        private weak var anchor: NSButton?
+        private weak var focusedAnchor: NSButton?
 
         init(configuration: SettingsSelectionPopoverAnchor<Content>) {
             self.configuration = configuration
@@ -111,25 +113,30 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
 
         @objc func toggle(_ sender: NSButton) {
             if popover.isShown { popover.performClose(nil); return }
-            anchor = sender
             guard let window = sender.window, let screen = window.screen else { return }
+            focusedAnchor = window.firstResponder === sender ? sender : nil
             let anchorRect = window.convertToScreen(sender.convert(sender.bounds, to: nil))
-            let availableHeight = max(28, min(320, anchorRect.minY - screen.visibleFrame.minY - 40))
+            let spaceBelow = anchorRect.minY - screen.visibleFrame.minY - 40
+            let spaceAbove = screen.visibleFrame.maxY - anchorRect.maxY - 40
+            let availableHeight = max(28, min(320, max(spaceBelow, spaceAbove)))
             let content = configuration.content(availableHeight, { [weak self] in self?.popover.performClose(nil) })
-                .environment(\.appColorMode, configuration.colorMode)
-                .tint(configuration.colorMode.palette.selectionTint)
+                .appColorMode(configuration.colorMode)
                 .frame(width: sender.bounds.width)
                 .background(Color(nsColor: .windowBackgroundColor))
             let controller = NSHostingController(rootView: content)
             popover.contentViewController = controller
-            popover.contentSize = NSSize(width: sender.bounds.width, height: controller.view.fittingSize.height)
+            let height = controller.view.fittingSize.height
+            popover.contentSize = NSSize(width: sender.bounds.width, height: height)
+            let below: NSRectEdge = sender.isFlipped ? .maxY : .minY
+            let above: NSRectEdge = sender.isFlipped ? .minY : .maxY
             configuration.isPresented = true
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: sender.isFlipped ? .maxY : .minY)
+            popover.show(relativeTo: sender.bounds, of: sender,
+                         preferredEdge: height > spaceBelow && spaceAbove > spaceBelow ? above : below)
         }
 
         func popoverDidClose(_ notification: Notification) {
             configuration.isPresented = false
-            if let anchor, anchor.window?.isKeyWindow == true {
+            if let anchor = focusedAnchor, anchor.window?.isKeyWindow == true {
                 anchor.window?.makeFirstResponder(anchor)
             }
         }
@@ -180,8 +187,8 @@ private struct SettingsSelectionRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(!isEnabled ? Color.secondary : hovering || configuration.isPressed ? Color.white : Color.primary)
-                .background(isEnabled && (hovering || configuration.isPressed) ? colorMode.palette.actionTint : .clear,
+                .foregroundStyle(!isEnabled ? Color.secondary : hovering || configuration.isPressed ? colorMode.palette.selectionTint : Color.primary)
+                .background(isEnabled && (hovering || configuration.isPressed) ? colorMode.palette.selectionBackground : .clear,
                             in: RoundedRectangle(cornerRadius: 4))
                 .onHover { hovering = $0 }
         }

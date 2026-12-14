@@ -1,11 +1,9 @@
 import SwiftUI
 
 struct VoiceShortcutPicker: View {
-    @Environment(\.appColorMode) private var colorMode
     let mode: VoiceTriggerMode
     @Binding var keys: Set<VoiceShortcutKey>
     @State private var isPresented = false
-    @State private var hovering = false
 
     var body: some View {
         let shortcut = VoiceShortcut(mode: mode, keys: keys)
@@ -29,15 +27,9 @@ struct VoiceShortcutPicker: View {
                 }
                 .padding(.horizontal, SettingsStyle.controlPadding)
                 .frame(height: 36)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                        .strokeBorder(isPresented ? colorMode.palette.selectionTint : Color.primary.opacity(hovering ? 0.22 : 0.12))
-                }
-                .contentShape(Rectangle())
+                .modifier(SettingsMenuField(isOpen: isPresented))
             }
             .buttonStyle(.plain)
-            .onHover { hovering = $0 }
             .accessibilityLabel(mode == .hold ? "长按快捷键" : "点按快捷键")
             .accessibilityValue(shortcut.label)
             .accessibilityHint("打开按键选择面板")
@@ -110,6 +102,7 @@ struct VoiceShortcutSelectionPanel: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
         }
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 360, height: 344)
         .background(SettingsStyle.shortcutPopoverBackground(in: colorScheme))
     }
@@ -129,12 +122,11 @@ private struct VoiceShortcutKeyButton: View {
     let key: VoiceShortcutKey
     let selected: Bool
     let action: () -> Void
-    @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     private var background: Color {
         if selected { return colorMode.palette.selectionBackground }
-        return hovering && isEnabled ? Color.primary.opacity(0.075) : SettingsStyle.subtle
+        return SettingsStyle.controlFill
     }
 
     var body: some View {
@@ -156,10 +148,12 @@ private struct VoiceShortcutKeyButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: 40)
             .background(background, in: shape)
+            .overlay { shape.strokeBorder(selected ? colorMode.palette.selectionTint : SettingsStyle.controlBorder) }
             .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .buttonStyle(SettingsInlineButtonStyle())
+        .opacity(isEnabled ? 1 : 0.46)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel(key.label)
         .accessibilityValue(selected ? "已选择" : "未选择")
         .help(isEnabled ? key.label : "最多选择两个按键，先取消一个已选按键即可更换")

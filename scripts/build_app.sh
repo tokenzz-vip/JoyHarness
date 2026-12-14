@@ -58,7 +58,10 @@ cp "$ROOT/Sources/JoyHarness/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/assets/brand/JoyHarness.icns" "$APP/Contents/Resources/JoyHarness.icns"
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/"
 if [[ -n "${JOY_HARNESS_VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${JOY_HARNESS_VERSION}" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${JOY_HARNESS_VERSION%%-*}" "$APP/Contents/Info.plist"
+  if [[ "$JOY_HARNESS_VERSION" == *-* ]]; then
+    /usr/libexec/PlistBuddy -c "Add :JoyHarnessPrerelease string ${JOY_HARNESS_VERSION#*-}" "$APP/Contents/Info.plist"
+  fi
 fi
 if [[ -n "${JOY_HARNESS_BUILD:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${JOY_HARNESS_BUILD}" "$APP/Contents/Info.plist"

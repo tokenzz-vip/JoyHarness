@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import JoyHarness
@@ -22,6 +23,32 @@ private final class FakeTransport: ControllerTransport {
 struct ControllerSelectionTests {
     private func snapshot(_ buttons: Set<ControllerInput> = [], x: Int = 2048) -> JoyConSnapshot {
         .init(buttons: buttons, stick: .init(x: x, y: 2048), battery: 75, charging: false)
+    }
+
+    @Test func restoringActiveMappingReleasesHeldInputAndWaitsForFreshPress() throws {
+        let suite = "JoyHarness.test.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = FakeTransport(), engine = InputEngine()
+        let model = DashboardModel(defaults: defaults, preview: true, transports: [transport], inputEngine: engine)
+        let controller = JoyConProfile.all[0]
+        transport.announce("one", controller)
+        model.saveMapping(.init(action: .rightCommand), input: .up, gesture: .single)
+        var actions: [RemoteAction] = []
+        var edges: [Bool] = []
+        engine.output = { mapping, pressed in
+            actions.append(mapping.action)
+            edges.append(pressed)
+        }
+
+        transport.send("one", controller)
+        transport.send("one", controller, buttons: [.up])
+        model.restoreDefaultMapping(for: model.selectedProfile, selection: model.controllerSelection)
+        transport.send("one", controller, buttons: [.up])
+        transport.send("one", controller)
+        transport.send("one", controller, buttons: [.up])
+        #expect(actions == [.rightCommand, .rightCommand, .arrowUp])
+        #expect(edges == [true, false, true])
     }
 
     @Test func setupCapturesOnlyFreshInputFromTheSelectedController() throws {
@@ -304,8 +331,9 @@ struct ControllerMenuTests {
         let suite = "JoyHarness.tests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = DashboardModel(defaults: defaults, preview: true, transports: [])
-        #expect(model.colorMode == .iris)
-        model.colorMode = .safari
+        #expect(AppColorMode.allCases.first == AppColorMode.defaultMode)
+        #expect(model.colorMode == .joyConGray)
+        model.colorMode = .teal
         model.themeMode = .dark; model.showDockIcon = false; model.openAtLaunch = false
         #expect(model.profileNameError("   ") != nil)
         let saved = model.saveProfile(name: "  浏览器  ")
@@ -320,15 +348,162 @@ struct ControllerMenuTests {
         #expect(browser)
         model.statistics.record(.a); model.clearStatistics()
         let restored = DashboardModel(defaults: defaults, preview: true, transports: [])
-        #expect(restored.colorMode == .safari)
+        #expect(restored.colorMode == .teal)
         #expect(restored.themeMode == .dark); #expect(!restored.showDockIcon); #expect(!restored.openAtLaunch)
         #expect(restored.selectedProfile.name == "浏览器"); #expect(restored.statistics.total == 0)
         defaults.set("unknown-palette", forKey: "JoyHarness.colorMode")
-        #expect(DashboardModel(defaults: defaults, preview: true, transports: []).colorMode == .iris)
+        #expect(DashboardModel(defaults: defaults, preview: true, transports: []).colorMode == .joyConGray)
+    }
+
+    @Test func previousColorModesResolveToCurrentPalettes() {
+        let suite = "JoyHarness.tests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousModes: [(String, AppColorMode)] = [
+            ("joyConGray", .joyConGray), ("graphite", .joyConGray), ("joyConNeonBlue", .joyConNeonBlue),
+            ("joyConOLEDWhite", .joyConGray), ("caramel", .joyConGray), ("joyConNeonOrange", .joyConGray),
+            ("joyConNeonRed", .iris), ("raspberry", .iris), ("joyConNeonPinkGreen", .iris),
+            ("joyConNeonPurpleOrange", .iris), ("electricPurple", .iris), ("joyConNeonPurple", .iris),
+            ("plum", .iris), ("joyConNeonPink", .iris),
+            ("cobalt", .joyConNeonBlue), ("safari", .joyConNeonBlue), ("joyConNeonBlueRed", .joyConNeonBlue),
+            ("joyConNeonGreen", .teal),
+        ]
+
+        #expect(AppColorMode.allCases == [.joyConGray, .joyConNeonBlue, .teal, .iris])
+        for mode in AppColorMode.allCases {
+            #expect(AppColorMode(identifier: mode.rawValue) == mode)
+        }
+        for (previous, expected) in previousModes {
+            defaults.set(previous, forKey: "JoyHarness.colorMode")
+            let model = DashboardModel(defaults: defaults, preview: true, transports: [])
+            #expect(model.colorMode == expected)
+            #expect(defaults.string(forKey: "JoyHarness.colorMode") == previous)
+            model.colorMode = expected == .iris ? .teal : .iris
+            #expect(defaults.string(forKey: "JoyHarness.colorMode") == model.colorMode.rawValue)
+        }
     }
 }
 
 extension ControllerSelectionTests {
+    @Test func rawStickJitterDoesNotInvalidateDashboard() throws {
+        let suite = "JoyHarness.StickJitter.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = FakeTransport()
+        let model = DashboardModel(defaults: defaults, preview: true, transports: [transport])
+        let profile = JoyConProfile.all[0]
+        transport.announce("selected", profile)
+        transport.announce("other", profile)
+        transport.send("selected", profile)
+        transport.send("other", profile)
+
+        var updates = 0
+        let subscription = model.objectWillChange.sink { updates += 1 }
+        for x in 2000..<2100 {
+            transport.announce("selected", profile)
+            transport.send("selected", profile, x: x)
+            transport.announce("other", profile)
+            transport.send("other", profile, x: x)
+        }
+        #expect(updates == 0)
+        transport.send("selected", profile, x: 4095)
+        #expect(model.pressed == [.leftStickRight])
+        #expect(updates > 0)
+        withExtendedLifetime(subscription) {}
+
+        let other = try #require(model.devices.first { $0.id == "other" })
+        model.calibrate(other)
+        #expect(model.configuration.centers[other.id] == .init(x: 2099, y: 2048))
+    }
+
+    @Test func inputUpdatesRunOnlyWhileNeededAndExpireHolds() {
+        let suite = "JoyHarness.InputUpdates.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = TestClock(), transport = FakeTransport()
+        let engine = InputEngine(schedule: clock.schedule, now: { clock.time })
+        var wakeups = 0
+        let model = DashboardModel(defaults: defaults, preview: true, transports: [transport],
+                                   inputEngine: engine, now: { clock.time }, scheduleInputUpdate: { delay, update in
+            clock.schedule(delay) { wakeups += 1; update() }
+        })
+        let profile = JoyConProfile.all[0]
+        var events: [String] = []
+        var moves = 0
+        engine.output = { events.append("\($0.action.rawValue):\($1)") }
+        engine.pointer = { _, _ in moves += 1 }
+        clock.advance(1)
+        #expect(wakeups == 0)
+
+        transport.announce("one", profile)
+        transport.send("one", profile)
+        transport.send("one", profile, x: 4095)
+        #expect(events == ["arrowRight:true"])
+        clock.advance(0.49)
+        #expect(wakeups == 0)
+        clock.advance(0.02)
+        #expect(events == ["arrowRight:true", "arrowRight:false"])
+
+        engine.cycleStickMode(for: profile.side)
+        transport.send("one", profile)
+        transport.send("one", profile, x: 4095)
+        clock.advance(0.1)
+        #expect(moves >= 5)
+        transport.send("one", profile)
+        let centeredMoves = moves
+        let centeredWakeups = wakeups
+        clock.advance(0.5)
+        #expect(moves == centeredMoves)
+        #expect(wakeups == centeredWakeups)
+
+        transport.announce("other", profile)
+        transport.send("other", profile)
+        transport.send("one", profile, buttons: [.up])
+        clock.advance(1.9)
+        #expect(model.selectedDeviceReady)
+        #expect(model.devices.first(where: { $0.id == "other" })?.ready == true)
+        let heldAction = events.last
+        #expect(heldAction?.hasSuffix(":true") == true)
+        clock.advance(0.2)
+        #expect(!model.selectedDeviceReady)
+        #expect(model.devices.first(where: { $0.id == "other" })?.ready == false)
+        #expect(model.pressed.isEmpty)
+        #expect(events.last == heldAction?.replacingOccurrences(of: ":true", with: ":false"))
+    }
+
+    @Test func pointerKeepsItsCadenceAcrossQuickNudgesAndOutputWork() {
+        let suite = "JoyHarness.PointerCadence.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = TestClock(), transport = FakeTransport()
+        let engine = InputEngine(schedule: clock.schedule, now: { clock.time })
+        let model = DashboardModel(defaults: defaults, preview: true, transports: [transport],
+                                   inputEngine: engine, now: { clock.time }, scheduleInputUpdate: clock.schedule)
+        let profile = JoyConProfile.all[0]
+        var moves: [TimeInterval] = []
+        engine.pointer = { _, _ in
+            moves.append(clock.time)
+            if moves.count > 1 { clock.time += 0.004 }
+        }
+        transport.announce("one", profile)
+        engine.cycleStickMode(for: profile.side)
+        transport.send("one", profile)
+
+        clock.advance(0.012)
+        transport.send("one", profile, x: 4095)
+        clock.advance(0.008)
+        transport.send("one", profile)
+        #expect(moves == [1.0 / 60])
+
+        // Sustained movement keeps the same frame times even when posting an event takes 4 ms.
+        transport.send("one", profile, x: 4095)
+        clock.advance(0.085)
+        #expect(moves == (1...6).map { Double($0) / 60 })
+        transport.send("one", profile)
+        clock.advance(0.2)
+        #expect(moves.count == 6)
+        withExtendedLifetime(model) {}
+    }
+
     @Test func staleControllerSelectionRequiresReleaseAndNeutral() {
         let suite = "JoyHarness.StaleSelection.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!

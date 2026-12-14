@@ -12,8 +12,8 @@ case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; 
 
 ARCHIVE="$DIST/JoyHarness-$TAG-macos-$ARCH.dmg"
 FEED="$DIST/appcast-$ARCH.xml"
-if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  echo 'Expected a stable vMAJOR.MINOR.PATCH tag.' >&2
+if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+  echo 'Expected vMAJOR.MINOR.PATCH optionally followed by -alpha.N, -beta.N or -rc.N.' >&2
   exit 1
 fi
 if [[ ! -f "$ARCHIVE" ]]; then
@@ -33,24 +33,31 @@ ARGS=(
   --link "https://github.com/$REPO/releases/tag/$TAG"
   -o "$FEED"
 )
+if [[ "$TAG" == *-* ]]; then ARGS+=(--channel prerelease); fi
+run_sparkle_tool() {
+  local tool="$TOOLS/bin/$1"
+  shift
+  if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
+    printf '%s' "$SPARKLE_PRIVATE_KEY" | "$tool" --ed-key-file - "$@"
+  else
+    "$tool" --account vip.tokenzz.rcharness "$@"
+  fi
+}
 STAGE="$(mktemp -d "${DIST}/.joyharness-appcast.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 cp "$ARCHIVE" "$STAGE/"
-if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-  printf '%s' "$SPARKLE_PRIVATE_KEY" |
-    "$TOOLS/bin/generate_appcast" --ed-key-file - "${ARGS[@]}" "$STAGE"
-else
-  "$TOOLS/bin/generate_appcast" --account vip.tokenzz.rcharness "${ARGS[@]}" "$STAGE"
-fi
+run_sparkle_tool generate_appcast "${ARGS[@]}" "$STAGE"
 if [[ ! -f "$FEED" ]]; then
   echo 'No signed architecture-specific appcast was generated.' >&2
   exit 1
 fi
 
-if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-  printf '%s' "$SPARKLE_PRIVATE_KEY" |
-    "$TOOLS/bin/sign_update" --ed-key-file - --verify "$FEED"
-else
-  "$TOOLS/bin/sign_update" --account vip.tokenzz.rcharness --verify "$FEED"
+if [[ "$TAG" == *-* ]]; then
+  # CFBundleShortVersionString is numeric. Show the full tag in Sparkle
+  # and sign the final XML, keeping the DMG enclosure and its signature intact.
+  sed -E "s#(<(title|sparkle:shortVersionString)>)[0-9.]+</#\1${TAG#v}</#g" "$FEED" > "$STAGE/feed.xml"
+  mv "$STAGE/feed.xml" "$FEED"
+  run_sparkle_tool sign_update "$FEED"
 fi
+run_sparkle_tool sign_update --verify "$FEED"
 python3 "$ROOT/scripts/validate_update_feed.py" "$FEED" "$ARCHIVE" "$TAG" "$REPO" "$ARCH"

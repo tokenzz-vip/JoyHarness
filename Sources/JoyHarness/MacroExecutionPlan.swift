@@ -12,6 +12,54 @@ enum MacroExecutionError: LocalizedError {
     }
 }
 
+/// The index and the actions it addresses belong to the same immutable snapshot.
+struct MacroLibrary {
+    private let macros: [ActionMacro]
+    private let indices: [UUID: Int]
+
+    init(_ macros: [ActionMacro]) {
+        self.macros = macros
+        indices = Dictionary(macros.indices.lazy.map { (macros[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    var hasUniqueIDs: Bool { indices.count == macros.count }
+
+    func contains(_ id: UUID) -> Bool { indices[id] != nil }
+
+    subscript(id: UUID) -> ActionMacro? {
+        guard let index = indices[id] else { return nil }
+        return macros[index]
+    }
+
+    fileprivate func steps(for id: UUID) -> [MacroStep]? {
+        guard let index = indices[id] else { return nil }
+        return macros[index].steps
+    }
+
+    func validate() throws {
+        for macro in macros {
+            try MacroExecutionPlan.walk(macro, resolve: { self.steps(for: $0) }, visit: { _ in })
+        }
+    }
+
+    func wouldCreateCycle(referencing childID: UUID, from parentID: UUID) -> Bool {
+        if childID == parentID { return true }
+        var pending: [UUID] = [], visited: Set<UUID> = []
+        func enqueueReferences(_ id: UUID) {
+            guard let steps = steps(for: id) else { return }
+            for step in steps where step.mapping.action == .macro {
+                if let id = step.mapping.macroID { pending.append(id) }
+            }
+        }
+        enqueueReferences(childID)
+        while let id = pending.popLast() {
+            if id == parentID { return true }
+            if visited.insert(id).inserted { enqueueReferences(id) }
+        }
+        return false
+    }
+}
+
 /// Expand a snapshot before scheduling so nested calls never restart the runner.
 struct MacroExecutionPlan {
     struct Event: Equatable {
@@ -22,36 +70,40 @@ struct MacroExecutionPlan {
     let duration: TimeInterval
 
     init(_ macro: ActionMacro, macros: [ActionMacro]) throws {
-        let byID = Dictionary(macros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var events: [Event] = [], offset: TimeInterval = 0, remainingSteps = 100
-        func expand(_ macro: ActionMacro, path: Set<UUID>) throws {
-            guard !path.contains(macro.id) else { throw MacroExecutionError.circularReference }
-            let path = path.union([macro.id])
-            for step in macro.steps {
+        // A stand-alone shortcut never needs to look up another macro.
+        lazy var library = MacroLibrary(macros)
+        var events: [Event] = [], offset: TimeInterval = 0
+        try Self.walk(macro, resolve: { library.steps(for: $0) }) { step in
+            if step.mapping.action != .macro {
+                events.append(.init(mapping: step.mapping, offset: offset))
+            }
+            offset += max(0, min(30, step.delay.isFinite ? step.delay : 0))
+        }
+        self.events = events
+        duration = offset
+    }
+
+    // Validation and playback count references as steps. Visit a reference
+    // after its children so its delay still follows the entire nested call.
+    fileprivate static func walk(_ macro: ActionMacro, resolve: (UUID) -> [MacroStep]?,
+                                 visit: (MacroStep) -> Void) throws {
+        var remainingSteps = 100
+        var path: [UUID] = []
+        func expand(_ id: UUID, _ steps: [MacroStep]) throws {
+            guard !path.contains(id) else { throw MacroExecutionError.circularReference }
+            for step in steps {
                 guard remainingSteps > 0 else { throw MacroExecutionError.tooManySteps }
                 remainingSteps -= 1
                 guard step.mapping.action.canRunInMacro else { throw MacroExecutionError.unsupportedAction }
                 if step.mapping.action == .macro {
-                    guard let id = step.mapping.macroID, let child = byID[id] else { throw MacroExecutionError.missingReference }
-                    try expand(child, path: path)
-                } else {
-                    events.append(.init(mapping: step.mapping, offset: offset))
+                    guard let child = step.mapping.macroID, let nested = resolve(child) else { throw MacroExecutionError.missingReference }
+                    path.append(id)
+                    try expand(child, nested)
+                    path.removeLast()
                 }
-                offset += max(0, min(30, step.delay.isFinite ? step.delay : 0))
+                visit(step)
             }
         }
-        try expand(macro, path: [])
-        self.events = events; duration = offset
-    }
-
-    static func wouldCreateCycle(referencing childID: UUID, from parentID: UUID, macros: [ActionMacro]) -> Bool {
-        let byID = Dictionary(macros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var pending = [childID], visited: Set<UUID> = []
-        while let id = pending.popLast() {
-            if id == parentID { return true }
-            guard visited.insert(id).inserted, let macro = byID[id] else { continue }
-            pending.append(contentsOf: macro.steps.compactMap { $0.mapping.action == .macro ? $0.mapping.macroID : nil })
-        }
-        return false
+        try expand(macro.id, macro.steps)
     }
 }

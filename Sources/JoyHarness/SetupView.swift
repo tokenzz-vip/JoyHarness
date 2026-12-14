@@ -26,10 +26,12 @@ struct SetupView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.sections) {
-                    VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-                        Text(setup.step.title).font(SettingsStyle.Typography.pageTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    if setup.step != .welcome {
+                        VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
+                            Text(setup.step.title).font(SettingsStyle.Typography.pageTitle)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                        }
                     }
                     content
                 }
@@ -41,10 +43,8 @@ struct SetupView: View {
             Divider()
             footer
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(SettingsStyle.pageBackground)
         .ignoresSafeArea(.container, edges: .top)
-        .tint(model.colorMode.palette.selectionTint)
-        .environment(\.appColorMode, model.colorMode)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissions()
         }
@@ -55,6 +55,7 @@ struct SetupView: View {
                     .padding(.trailing, SettingsStyle.pagePadding)
             }
         }
+        .appColorMode(model.colorMode)
     }
 
     private var progressHeader: some View {
@@ -68,7 +69,7 @@ struct SetupView: View {
                 let width = geometry.size.width / CGFloat(SetupStep.allCases.count)
                 ForEach(0..<(SetupStep.allCases.count - 1), id: \.self) { index in
                     Capsule()
-                        .fill(index < setup.step.index ? model.colorMode.palette.selectionTint : Color.primary.opacity(0.14))
+                        .fill(index < setup.step.index ? model.colorMode.palette.graphicTint : SettingsStyle.workspaceDivider)
                         .frame(width: max(0, width - 44), height: 2)
                         .position(x: CGFloat(index + 1) * width, y: 15)
                 }
@@ -81,7 +82,7 @@ struct SetupView: View {
         .padding(.top, 36)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsStyle.panelBackground)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("设置向导进度")
     }
@@ -89,31 +90,36 @@ struct SetupView: View {
     private func stepButton(_ step: SetupStep) -> some View {
         let current = step == setup.step
         let previous = step.index < setup.step.index
-        let style = current ? Color.white : previous ? model.colorMode.palette.selectionTint : Color.secondary
-        return Button {
-            setup.goBack(to: step)
-        } label: {
-            VStack(spacing: SettingsStyle.Spacing.inline) {
-                Group {
-                    if previous {
-                        Image(systemName: "checkmark")
-                    } else {
-                        Text("\(step.index + 1)").monospacedDigit()
-                    }
+        let palette = model.colorMode.palette
+        let style = current ? palette.actionLabel : previous ? palette.selectionTint : SettingsStyle.secondaryLabel
+        let fill = current ? palette.actionTint : previous ? palette.selectionBackground : SettingsStyle.controlFill
+        let border: Color = current ? .clear : previous ? palette.selectionTint : SettingsStyle.controlBorder
+        let label = VStack(spacing: SettingsStyle.Spacing.inline) {
+            Group {
+                if previous {
+                    Image(systemName: "checkmark")
+                } else {
+                    Text("\(step.index + 1)").monospacedDigit()
                 }
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(style)
-                .frame(width: 30, height: 30)
-                .background(current ? model.colorMode.palette.actionTint : Color(nsColor: .controlBackgroundColor), in: Circle())
-                .overlay { Circle().strokeBorder(previous ? model.colorMode.palette.selectionTint : Color.primary.opacity(0.14)) }
-                Text(step.title).font(.system(size: 12, weight: current ? .semibold : .regular))
-                    .foregroundStyle(current ? Color.primary : Color.secondary)
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(style)
+            .frame(width: 30, height: 30)
+            .background(fill, in: Circle())
+            .overlay { Circle().strokeBorder(border) }
+            Text(step.title).font(.system(size: 12, weight: current ? .semibold : .regular))
+                .foregroundStyle(current ? Color.primary : SettingsStyle.secondaryLabel)
         }
-        .buttonStyle(.plain)
-        .disabled(!previous)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        return Group {
+            if previous {
+                Button { setup.goBack(to: step) } label: { label }
+                    .buttonStyle(SettingsInlineButtonStyle())
+            } else {
+                label.accessibilityElement(children: .ignore)
+            }
+        }
         .accessibilityLabel("第 \(step.index + 1) 步，\(step.title)")
         .accessibilityValue(current ? "当前步骤" : previous ? "可返回" : "待完成")
         .accessibilityAddTraits(current ? .isSelected : [])
@@ -123,7 +129,7 @@ struct SetupView: View {
         let hint = setup.blockingHint(model.setupReadiness)
         return VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
             if let hint {
-                Label(hint, systemImage: "info.circle").foregroundStyle(.secondary)
+                Label(hint, systemImage: "info.circle").foregroundStyle(SettingsStyle.Status.warning)
                     .font(SettingsStyle.Typography.body)
             }
             HStack(spacing: SettingsStyle.Spacing.controls) {
@@ -170,17 +176,30 @@ struct SetupView: View {
     @ViewBuilder private var content: some View {
         switch setup.step {
         case .welcome:
-            SettingsPanel {
-                HStack(spacing: SettingsStyle.Spacing.sections) {
-                    Image(nsImage: BrandAssets.applicationIcon)
-                        .resizable().scaledToFit().frame(width: 80, height: 80)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-                        Text("开始使用 JoyHarness").font(SettingsStyle.Typography.panelTitle)
-                        Text("准备一只 Joy-Con 或 Joy-Con 2。向导会带你开启权限、连接手柄并试用按键。")
-                        Text("设置自动保存在本机，稍后可从设置页或菜单栏继续。").foregroundStyle(.secondary)
-                    }
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 13) {
+                    Text("JoyHarness").font(.system(size: 36, weight: .bold)).tracking(-1.4)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(subtitle).font(.system(size: 16, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 14) {
+                    JoyConArtwork(side: .left, pressed: [], onSelect: nil)
+                    JoyConArtwork(side: .right, pressed: [], onSelect: nil)
+                }
+                .fixedSize().scaleEffect(0.64).rotationEffect(.degrees(11))
+                .frame(width: 238, height: 260)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 36)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) { Divider() }
+            SettingsPanel("开始之前", symbol: "gamecontroller") {
+                Text("准备一只 Joy-Con 或 Joy-Con 2。向导会带你开启权限、连接手柄并试用按键。")
+                Text("进度会自动保存在本机。你可以随时从设置页或菜单栏继续。").foregroundStyle(.secondary)
             }
         case .permissions: permissions
         case .controller: controller
@@ -255,7 +274,7 @@ struct SetupView: View {
                 if let status = model.controllerConnectionStatus {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(model.selectedDeviceReady ? Color.green : Color.secondary)
+                            .fill(model.selectedDeviceReady ? SettingsStyle.Status.success : Color.secondary)
                             .frame(width: 6, height: 6)
                         Text(status)
                             .font(SettingsStyle.Typography.body)
@@ -265,14 +284,16 @@ struct SetupView: View {
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold))
             }
             .padding(SettingsStyle.compactControlPadding)
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
-            .overlay { RoundedRectangle(cornerRadius: SettingsStyle.controlRadius).strokeBorder(.primary.opacity(0.14)) }
         }
     }
 
-    private var connectionStatus: some View {
-        SettingsStatus(title: model.controllerConnectionStatus ?? "未连接",
-                       color: model.selectedDeviceReady ? .green : .secondary)
+    @ViewBuilder private var connectionStatus: some View {
+        let status = model.controllerConnectionStatus ?? "未连接"
+        if model.selectedDeviceReady {
+            SettingsStatus(success: status)
+        } else {
+            SettingsStatus(title: status)
+        }
     }
 
     private var voice: some View {
@@ -301,8 +322,19 @@ struct SetupView: View {
                 .id(input)
                 .id(controllerID)
             }
-            Text("请在语音工具中设置相同的触发快捷键，并选择 Mac 或已接入的麦克风。")
-                .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+            if model.voiceInput != nil {
+                Divider()
+                Text("在输入工具中检查")
+                    .font(SettingsStyle.Typography.panelTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text("在输入法或听写工具中选择 Mac 或已接入的麦克风，并设置相同的触发方式和快捷键。")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("使用 Fn／地球键时，可在键盘设置中检查该按键的系统用途。")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VoiceInputToolSettingsButtons()
+            }
         }
     }
 
@@ -310,10 +342,10 @@ struct SetupView: View {
         HStack(alignment: .top, spacing: SettingsStyle.Spacing.sections) {
             SettingsPanel {
                 JoyConArtwork(side: model.controllerProfile.side, pressed: model.pressed,
-                              onSelect: { _ in }, generation: model.controllerProfile.generation, showsStickDirections: true)
+                              onSelect: nil, generation: model.controllerProfile.generation, showsStickDirections: true)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16).frame(maxWidth: .infinity)
             }
             .frame(width: 224)
             SettingsPanel("输入反馈", symbol: "hand.tap") {

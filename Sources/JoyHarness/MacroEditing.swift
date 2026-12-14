@@ -84,7 +84,7 @@ extension DashboardModel {
     }
 
     func canNestMacro(_ childID: UUID, in parentID: UUID) -> Bool {
-        !MacroExecutionPlan.wouldCreateCycle(referencing: childID, from: parentID, macros: configuration.macros)
+        !macroLibrary.wouldCreateCycle(referencing: childID, from: parentID)
     }
 
     @discardableResult
@@ -101,7 +101,7 @@ extension DashboardModel {
         var next = configuration
         next.macros[index].steps = steps
         do {
-            for macro in next.macros { _ = try MacroExecutionPlan(macro, macros: next.macros) }
+            try MacroLibrary(next.macros).validate()
         } catch {
             showNotice(.warning, error.localizedDescription, issue: .macroSteps(id),
                        resolvedWhen: { !$0.savedMacros.contains { $0.id == id } })

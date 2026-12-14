@@ -15,6 +15,7 @@ private struct SettingsSwitchBody: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button {
@@ -35,9 +36,14 @@ private struct SettingsSwitchBody: View {
                             .fill(configuration.isOn ? colorMode.palette.actionTint : SettingsStyle.switchOff)
                             .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                                 Circle()
-                                    .fill(.white)
+                                    .fill(configuration.isOn ? colorMode.palette.actionLabel : .white)
                                     .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
                                     .padding(2)
+                            }
+                            .overlay {
+                                if focused {
+                                    Capsule().inset(by: -2).strokeBorder(colorMode.palette.selectionTint, lineWidth: 2)
+                                }
                             }
                             .opacity(isEnabled ? 1 : 0.5)
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: configuration.isOn)
@@ -47,8 +53,9 @@ private struct SettingsSwitchBody: View {
             }
             .fixedSize()
         }
-        .buttonStyle(SettingsSwitchButtonStyle())
+        .buttonStyle(SettingsInlineButtonStyle())
         .focusable(isEnabled)
+        .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(.space) {
             guard isEnabled else { return .ignored }
@@ -61,11 +68,31 @@ private struct SettingsSwitchBody: View {
     }
 }
 
-/// The switch supplies its own state feedback; pressing must not dim its label.
-private struct SettingsSwitchButtonStyle: ButtonStyle {
+/// Feedback for controls whose label already supplies its shape, such as a keycap or icon.
+struct SettingsInlineButtonStyle: ButtonStyle {
+    var feedbackColor: Color = .primary
+
     func makeBody(configuration: ButtonStyleConfiguration) -> some View {
-        configuration.label
-            .contentShape(Rectangle())
+        InlineButton(configuration: configuration, feedbackColor: feedbackColor)
+    }
+
+    private struct InlineButton: View {
+        let configuration: ButtonStyleConfiguration
+        let feedbackColor: Color
+        @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+            configuration.label
+                .contentShape(shape)
+                .overlay {
+                    shape.fill(SettingsStyle.interactionTint(pressed: configuration.isPressed, hovered: hovered, color: feedbackColor))
+                        .opacity(enabled ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                .onHover { hovered = $0 }
+        }
     }
 }
 
@@ -81,49 +108,133 @@ struct SettingsActionButtonStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
+        @Environment(\.colorScheme) private var scheme
         @State private var hovered = false
 
+        private var height: CGFloat {
+            switch size {
+            case .mini: 22
+            case .small: 24
+            case .large, .extraLarge: 32
+            default: 28
+            }
+        }
+
         var body: some View {
+            let palette = colorMode.palette
             let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+            let compact = size == .small || size == .mini
+            let ink = configuration.role == .destructive ? SettingsStyle.Status.error : Color.primary
+            let stateTint = scheme == .dark ? Color.white : Color.black
             configuration.label
-                .font(SettingsStyle.Typography.body.weight(.medium))
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .padding(.horizontal, SettingsStyle.Spacing.inline + 2)
-                .frame(minWidth: 28, minHeight: 28)
-                .background(prominent ? colorMode.palette.actionTint : SettingsStyle.buttonBackground, in: shape)
-                .overlay {
-                    shape.fill(.black.opacity(configuration.isPressed ? 0.14 : hovered ? 0.06 : 0))
-                        .allowsHitTesting(false)
+                .font(.system(size: compact ? 12 : 13, weight: prominent ? .semibold : .medium))
+                .foregroundStyle(prominent ? palette.actionLabel : ink)
+                .padding(.horizontal, compact ? 8 : 10)
+                .frame(minWidth: height, minHeight: height)
+                .background {
+                    shape.fill(prominent ? palette.actionTint : SettingsStyle.controlFill)
+                        .overlay {
+                            if enabled {
+                                shape.fill(SettingsStyle.interactionTint(pressed: configuration.isPressed,
+                                                                        hovered: hovered, color: stateTint))
+                            }
+                        }
+                        .overlay {
+                            if !prominent { shape.strokeBorder(SettingsStyle.workspaceDivider) }
+                        }
                 }
                 .contentShape(shape)
-                .opacity(enabled ? 1 : 0.42)
-                .onHover { hovered = $0 && enabled }
+                .opacity(enabled ? 1 : 0.46)
+                .onHover { hovered = $0 }
         }
+    }
+}
+
+/// Surface shared by pop-up fields; their SwiftUI or AppKit control owns activation.
+struct SettingsMenuField: ViewModifier {
+    var isOpen = false
+    @Environment(\.appColorMode) private var colorMode
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+        content
+            .background {
+                shape.fill(SettingsStyle.controlFill)
+                    .overlay { shape.fill(SettingsStyle.interactionTint(pressed: false, hovered: enabled && hovered)) }
+                    .overlay { shape.strokeBorder(isOpen ? colorMode.palette.selectionTint : SettingsStyle.controlBorder) }
+            }
+            .contentShape(shape)
+            .opacity(enabled ? 1 : 0.46)
+            .onHover { hovered = $0 }
+    }
+}
+
+/// Popovers draw focus in the field. Native device menus use the rounded focus mask.
+final class SettingsMenuButton: NSButton {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onFocusChange?(true)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onFocusChange?(false)
+        return true
+    }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: SettingsStyle.controlRadius,
+                     yRadius: SettingsStyle.controlRadius).fill()
+    }
+}
+
+struct SettingsLinkStyle: ButtonStyle {
+    var underlined = true
+    @Environment(\.appColorMode) private var colorMode
+
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label
+            .underline(underlined)
+            .foregroundStyle(colorMode.palette.selectionTint)
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
 struct SettingsSidebarRowStyle: ButtonStyle {
     let selected: Bool
+    var focused = false
 
     func makeBody(configuration: ButtonStyleConfiguration) -> some View {
-        Row(configuration: configuration, selected: selected)
+        Row(configuration: configuration, selected: selected, focused: focused)
     }
 
     private struct Row: View {
         @Environment(\.appColorMode) private var colorMode
         let configuration: ButtonStyleConfiguration
         let selected: Bool
+        let focused: Bool
         @State private var hovered = false
 
         var body: some View {
+            let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
             configuration.label
                 .foregroundStyle(selected ? colorMode.palette.selectionTint : .primary)
-                .background(selected ? colorMode.palette.selectionBackground : .clear,
-                            in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+                .background {
+                    shape.fill(selected ? colorMode.palette.selectionBackground : .clear)
+                        .overlay { shape.fill(SettingsStyle.interactionTint(pressed: configuration.isPressed, hovered: hovered)) }
+                }
                 .overlay {
-                    RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                        .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : hovered ? 0.055 : 0))
-                        .allowsHitTesting(false)
+                    if focused {
+                        shape.strokeBorder(colorMode.palette.selectionTint, lineWidth: 2).allowsHitTesting(false)
+                    }
                 }
                 .onHover { hovered = $0 }
         }
@@ -139,7 +250,7 @@ struct SettingsWorkspace<Library: View, Detail: View>: View {
             library()
                 .frame(width: SettingsStyle.libraryWidth)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .background(SettingsStyle.subtle)
+                .background(SettingsStyle.libraryBackground)
             SettingsStyle.workspaceDivider.frame(width: 1)
             detail()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -149,12 +260,17 @@ struct SettingsWorkspace<Library: View, Detail: View>: View {
 
 struct SettingsLibraryHeader<Actions: View>: View {
     let title: String
+    var count: Int? = nil
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             Text(title).font(SettingsStyle.Typography.panelTitle)
                 .accessibilityAddTraits(.isHeader)
+            if let count {
+                Text(count, format: .number).font(SettingsStyle.Typography.caption).monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 0)
             actions()
         }
@@ -182,9 +298,9 @@ struct SettingsSearchField: View {
                     query = ""
                     focused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Image(systemName: "xmark.circle.fill").frame(width: 20, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SettingsInlineButtonStyle())
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("清除搜索")
             }
@@ -192,11 +308,30 @@ struct SettingsSearchField: View {
         .font(SettingsStyle.Typography.body)
         .padding(.horizontal, SettingsStyle.Spacing.inline)
         .frame(height: 30)
-        .background(SettingsStyle.buttonBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                .strokeBorder(focused ? colorMode.palette.selectionTint : .clear)
+                .strokeBorder(focused ? colorMode.palette.selectionTint : SettingsStyle.controlBorder)
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+struct SettingsPanelHeading: View {
+    let title: String
+    var symbol: String?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(SettingsStyle.secondaryLabel)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            }
+            Text(title).font(SettingsStyle.Typography.panelTitle)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 }
@@ -205,29 +340,31 @@ struct SettingsPanel<Content: View>: View {
     let title: String
     let symbol: String?
     let contentPadding: EdgeInsets
+    let spacing: CGFloat
     @ViewBuilder var content: Content
     init(_ title: String = "", symbol: String? = nil,
          contentPadding: EdgeInsets = SettingsStyle.panelInsets,
+         spacing: CGFloat = SettingsStyle.Spacing.groups,
          @ViewBuilder content: () -> Content) {
-        self.title = title; self.symbol = symbol; self.contentPadding = contentPadding; self.content = content()
+        self.title = title
+        self.symbol = symbol
+        self.contentPadding = contentPadding
+        self.spacing = spacing
+        self.content = content()
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
+        VStack(alignment: .leading, spacing: spacing) {
             if !title.isEmpty {
-                HStack(spacing: SettingsStyle.Spacing.inline) {
-                    if let symbol { Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true) }
-                    Text(title).font(SettingsStyle.Typography.panelTitle)
-                        .accessibilityAddTraits(.isHeader)
-                }
+                SettingsPanelHeading(title: title, symbol: symbol)
             }
             content
         }
         .padding(contentPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .background(SettingsStyle.panelBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
-                .strokeBorder(SettingsStyle.workspaceDivider)
+                .strokeBorder(SettingsStyle.workspaceDivider, lineWidth: 0.6)
                 .allowsHitTesting(false)
         }
     }
@@ -235,32 +372,39 @@ struct SettingsPanel<Content: View>: View {
 
 struct SettingsStatus: View {
     let title: String
-    var color: Color = .secondary
-    var fixedWidth: CGFloat?
+    let color: Color
+    let fixedWidth: CGFloat?
+    private let isSuccess: Bool
 
     init(title: String, color: Color = .secondary, fixedWidth: CGFloat? = nil) {
         self.title = title
         self.color = color
         self.fixedWidth = fixedWidth
+        self.isSuccess = false
+    }
+
+    init(success title: String) {
+        self.title = title
+        self.color = SettingsStyle.Status.successText
+        self.fixedWidth = nil
+        self.isSuccess = true
     }
 
     var body: some View {
-        label
-            .foregroundStyle(color)
-            .background(color.opacity(0.10), in: Capsule())
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        if let fixedWidth {
-            Text(title).font(SettingsStyle.Typography.caption.weight(.medium)).lineLimit(1)
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .frame(width: fixedWidth)
-        } else {
-            Text(title).font(SettingsStyle.Typography.caption.weight(.medium))
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .fixedSize()
+        HStack(spacing: 4) {
+            if isSuccess {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(SettingsStyle.Status.success)
+                    .accessibilityHidden(true)
+            }
+            Text(title).foregroundStyle(color)
         }
+        .font(SettingsStyle.Typography.caption.weight(.medium))
+        .lineLimit(1)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .frame(width: fixedWidth)
+        .fixedSize(horizontal: fixedWidth == nil, vertical: true)
+        .background(isSuccess ? SettingsStyle.Status.successBackground : color.opacity(0.10), in: Capsule())
     }
 }
 
@@ -282,7 +426,11 @@ struct SettingsPermissionRow: View {
     var body: some View {
         SettingsPreference(symbol: symbol, title: title, detail: detail) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                SettingsStatus(title: granted ? "已授权" : "待授权", color: granted ? .green : .orange)
+                if granted {
+                    SettingsStatus(success: "已授权")
+                } else {
+                    SettingsStatus(title: "待授权", color: SettingsStyle.Status.warning)
+                }
                 Button(granted ? "系统设置" : "前往授权", action: action)
                     .frame(width: 84)
                     .accessibilityLabel(granted ? "打开\(title)设置" : "授权\(title)")
@@ -298,24 +446,33 @@ struct SettingsPreference<Control: View>: View {
     @ViewBuilder var control: Control
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+            Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(SettingsStyle.secondaryLabel)
+                .frame(width: 22).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.system(size: 13, weight: .medium))
-                if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if !detail.isEmpty {
+                    Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 18)
             control
-        }.padding(.vertical, 6)
+        }.padding(.vertical, 2)
     }
 }
 
 struct SettingsEmpty: View {
+    @Environment(\.appColorMode) private var colorMode
     let symbol: String
     let title: String
     let detail: String
     var body: some View {
         VStack(spacing: SettingsStyle.Spacing.inline) {
-            Image(systemName: symbol).font(.system(size: 32)).foregroundStyle(.tertiary).padding(.bottom, 5)
+            Image(systemName: symbol)
+                .font(.system(size: 23, weight: .light)).foregroundStyle(colorMode.palette.selectionTint)
+                .frame(width: 54, height: 54)
+                .accessibilityHidden(true)
+                .padding(.bottom, 5)
             Text(title).font(.headline)
             Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
         }
@@ -334,7 +491,11 @@ func batterySymbol(for percent: Int) -> String {
 }
 
 enum AppInfo {
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版本" }
+    static var version: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版本"
+        guard let suffix = Bundle.main.object(forInfoDictionaryKey: "JoyHarnessPrerelease") as? String else { return version }
+        return "\(version)-\(suffix)"
+    }
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev" }
     static let repository = URL(string: "https://github.com/tokenzz-vip/JoyHarness")!
     static let website = URL(string: "https://joyharness.tokenzz.vip")!

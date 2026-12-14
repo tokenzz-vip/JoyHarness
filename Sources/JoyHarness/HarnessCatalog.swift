@@ -24,7 +24,9 @@ struct HarnessApplication: Equatable, Identifiable {
     }
 
     static func matching(bundleID: String) -> Self? {
-        defaults.first { $0.matches(bundleID: bundleID) }
+        // The saved spelling of a built-in identifier is normally an exact match.
+        defaults.first { $0.bundleIdentifiers.contains(bundleID) }
+            ?? defaults.first { $0.matches(bundleID: bundleID) }
     }
 }
 

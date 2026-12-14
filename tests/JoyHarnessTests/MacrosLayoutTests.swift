@@ -58,7 +58,7 @@ final class MacrosLayoutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = DashboardModel(defaults: defaults, preview: true)
         let hostingView = NSHostingView(rootView: DashboardView(model: model))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: CGSize(width: 1120, height: 820)),
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: ApplicationDelegate.defaultWindowSize),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = hostingView

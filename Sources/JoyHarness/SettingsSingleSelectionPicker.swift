@@ -63,7 +63,7 @@ struct SettingsColorSwatch: View {
     var body: some View {
         Circle().fill(color)
             .frame(width: 12, height: 12)
-            .overlay { Circle().strokeBorder(.white.opacity(0.35)) }
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.24)) }
             .accessibilityHidden(true)
     }
 }

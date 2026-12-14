@@ -15,63 +15,76 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
 }
 
 enum AppColorMode: String, CaseIterable, Identifiable {
-    case iris, cobalt, plum, teal, raspberry, caramel, electricPurple, safari
+    case joyConGray, joyConNeonBlue, teal, iris
+
+    static let defaultMode: AppColorMode = .joyConGray
 
     var id: String { rawValue }
 
+    // Resolve old preferences on read. Only an explicit new selection rewrites the stored ID.
+    init?(identifier: String) {
+        switch identifier {
+        case "cobalt", "safari", "joyConNeonBlueRed":
+            self = .joyConNeonBlue
+        case "graphite", "joyConOLEDWhite", "caramel", "joyConNeonOrange":
+            self = .joyConGray
+        case "joyConNeonGreen":
+            self = .teal
+        case "electricPurple", "joyConNeonPurple", "joyConNeonPurpleOrange", "plum",
+             "joyConNeonRed", "raspberry", "joyConNeonPink", "joyConNeonPinkGreen":
+            self = .iris
+        default:
+            self.init(rawValue: identifier)
+        }
+    }
+
     var title: String {
         switch self {
-        case .iris: "鸢尾紫"
-        case .cobalt: "钴蓝"
-        case .plum: "梅子紫"
+        case .joyConNeonBlue: "钴蓝"
+        case .joyConGray: "经典灰"
         case .teal: "湖蓝绿"
-        case .raspberry: "覆盆子红"
-        case .caramel: "焦糖橙"
-        case .electricPurple: "电光紫"
-        case .safari: "指南针蓝"
+        case .iris: "鸢尾紫"
         }
     }
 
     var palette: AppColorPalette {
         switch self {
-        case .iris: .init(action: 0x6044D4, lightFill: 0xF0ECFF, darkFill: 0x302746, darkInk: 0xC9BFFF)
-        case .cobalt: .init(action: 0x2859CC, lightFill: 0xEDF4FF, darkFill: 0x253655, darkInk: 0xAFC8FF)
-        case .plum: .init(action: 0x7B389D, lightFill: 0xFAEDFA, darkFill: 0x3A2943, darkInk: 0xE7B7F4)
-        case .teal: .init(action: 0x007680, lightFill: 0xE5F6F5, darkFill: 0x203C3F, darkInk: 0x8DDFD9)
-        case .raspberry: .init(action: 0xAC285E, lightFill: 0xFDECF3, darkFill: 0x442738, darkInk: 0xF3AFCA)
-        case .caramel: .init(action: 0xA34A1F, lightFill: 0xFFF1E7, darkFill: 0x442F25, darkInk: 0xFFC2A0)
-        case .electricPurple: .init(action: 0x6D28D9, lightFill: 0xF4EDFF, darkFill: 0x34264B, darkInk: 0xD3B7FF)
-        case .safari:
-            .init(action: 0x0066CC, lightFill: 0xEAF6FF, darkFill: 0x17364D, darkInk: 0x8DD1FF,
-                  sidebarColors: (light: 0xF5F7FA, dark: 0x222A34),
-                  destructiveColors: (light: 0xC82E2E, dark: 0xFF7777))
+        case .joyConNeonBlue:
+            .init(action: (0x225AC2, 0x8DBAFF), ink: (0x18479A, 0xBAD7FF),
+                  fill: (0xDAE8FF, 0x253F64), graphic: (0x356BC9, 0x83AEF4))
+        case .joyConGray:
+            .init(action: (0x404040, 0xD4D4D4), ink: (0x303030, 0xF0F0F0),
+                  fill: (0xDEDEDE, 0x454545), graphic: (0x666666, 0xB5B5B5))
+        case .teal:
+            .init(action: (0x006D7E, 0x65CBD9), ink: (0x005565, 0x99E3EC),
+                  fill: (0xD1EDF0, 0x14434D), graphic: (0x0B8190, 0x61BACB))
+        case .iris:
+            .init(action: (0x7247AF, 0xC5A3F8), ink: (0x5D338E, 0xDBCAFC),
+                  fill: (0xEEE2FA, 0x43335C), graphic: (0x8259B9, 0xB69BEB))
         }
     }
 }
 
 struct AppColorPalette {
-    let action: UInt32
-    let lightFill: UInt32
-    let darkFill: UInt32
-    let darkInk: UInt32
-    var sidebarColors: (light: UInt32, dark: UInt32)? = nil
-    var destructiveColors: (light: UInt32, dark: UInt32)? = nil
+    typealias AppearancePair = (light: UInt32, dark: UInt32)
 
-    var actionTint: Color { Color(nsColor: Self.rgb(action)) }
+    // Solid controls, text/focus, selection surfaces and graphics need distinct contrast.
+    let action: AppearancePair
+    let ink: AppearancePair
+    let fill: AppearancePair
+    let graphic: AppearancePair
+
+    var actionTint: Color { Color(nsColor: .adaptive(light: action.light, dark: action.dark)) }
+    var actionLabel: Color { Color(nsColor: .adaptive(light: 0xFFFFFF, dark: 0x202020)) }
+    var graphicTint: Color { Color(nsColor: .adaptive(light: graphic.light, dark: graphic.dark)) }
     var selectionTint: Color { Color(nsColor: selectionInk) }
     var selectionBackground: Color { Color(nsColor: selectionFill) }
-    var selectionInk: NSColor { Self.adaptive(light: action, dark: darkInk) }
-    var selectionFill: NSColor { Self.adaptive(light: lightFill, dark: darkFill) }
+    var selectionInk: NSColor { .adaptive(light: ink.light, dark: ink.dark) }
+    var selectionFill: NSColor { .adaptive(light: fill.light, dark: fill.dark) }
+}
 
-    var sidebarBackground: Color? {
-        sidebarColors.map { Color(nsColor: Self.adaptive(light: $0.light, dark: $0.dark)) }
-    }
-
-    var destructiveTint: Color {
-        destructiveColors.map { Color(nsColor: Self.adaptive(light: $0.light, dark: $0.dark)) } ?? .red
-    }
-
-    private static func adaptive(light: UInt32, dark: UInt32) -> NSColor {
+extension NSColor {
+    static func adaptive(light: UInt32, dark: UInt32) -> NSColor {
         let lightColor = rgb(light)
         let darkColor = rgb(dark)
         return NSColor(name: nil) { appearance in
@@ -87,5 +100,14 @@ struct AppColorPalette {
 }
 
 extension EnvironmentValues {
-    @Entry var appColorMode: AppColorMode = .iris
+    @Entry var appColorMode: AppColorMode = .defaultMode
+}
+
+extension View {
+    func appColorMode(_ mode: AppColorMode) -> some View {
+        buttonStyle(SettingsActionButtonStyle())
+            .environment(\.appColorMode, mode)
+            .accentColor(mode.palette.selectionTint)
+            .tint(mode.palette.selectionTint)
+    }
 }

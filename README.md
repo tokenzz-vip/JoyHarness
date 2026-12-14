@@ -6,7 +6,7 @@
 
 JoyHarness 是一款原生 macOS 菜单栏应用。用 Nintendo Switch 的 Joy-Con 或 Joy-Con 2 触发快捷键、移动鼠标、输入常用语，或操作 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode 等应用。
 
-**键位方案随前台 Harness 应用自动切换。** 同一只手柄可以在 ChatGPT 中发送消息，在 Cursor 中执行编辑操作。
+**切换到已绑定的应用时，键位方案会自动切换。** 同一只手柄可以在 ChatGPT 中发送消息，在 Cursor 中执行编辑操作。
 
 **运行环境** · Intel 或 Apple Silicon Mac · macOS 14 或更新版本 · 简体中文界面
 
@@ -21,6 +21,8 @@ JoyHarness 是一款原生 macOS 菜单栏应用。用 Nintendo Switch 的 Joy-C
 3. 试用手柄按键和摇杆，完成后进入「按键映射」查看默认动作，或自行配置单击、双击与长按。使用听写工具时，可在向导中一并配置语音快捷键。
 
 设置向导可以随时暂停，从「设置 → 通用 → 首次使用」或菜单栏继续。菜单栏图标也可以重新打开主面板、暂停映射或重新扫描手柄。关闭主面板后，应用仍会在菜单栏运行。
+
+在「设置 → 通用」中可选择跟随系统、浅色或深色，也可以在「颜色模式」中选择经典灰（默认）、钴蓝、湖蓝绿或鸢尾紫。
 
 ## 支持的手柄
 
@@ -39,18 +41,18 @@ JoyHarness 是一款原生 macOS 菜单栏应用。用 Nintendo Switch 的 Joy-C
 - 按所选手柄显示示意图与可用按键，一代不显示二代专属键；实时按键高亮。
 - 同型号物理手柄通过设备标识区分，仅选中设备参与映射、摇杆控制、暂停恢复与统计。
 - 每个按键支持单击、双击、长按，快捷键录制、应用启动、文本输入、鼠标、媒体键和组合动作。
-- 在「连接 → 全局按键」管理当前手柄型号的共享按键，并在「按键映射」编辑动作。默认左手柄为 − 和截图键，右手柄为 + 和 HOME。第一项必设且不可删除，其余可留空、增删。
+- 在「连接与摇杆 → 全局按键」管理当前手柄型号的共享按键，并在「按键映射」编辑动作。默认左手柄为 − 和截图键，右手柄为 + 和 HOME。第一项必设且不可删除，其余可留空、增删。
 - 支持“打开聚焦”动作，可直接启动并聚焦 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy 或 OpenCode 的输入框。
 - 左右摇杆可在方向映射与鼠标模式之间切换。连接页支持调节死区和指针速度，以及校准每只手柄的摇杆中心。
 - 「连接与摇杆」中的「鼠标模式设置」可为当前手柄选择鼠标左键和右键。候选按键会排除摇杆、摇杆按下和全局按键，绑定只在鼠标模式下生效。菜单栏使用同一 JoyHarness 图形，以彩色标记鼠标模式。
-- 多套键位方案，Harness 绑定应用并按前台应用自动切换；内置 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode 六套应用方案，左右 Joy-Con 均可使用。默认方案与当前编辑方案分开选择。
+- 在「应用绑定」中为应用指定键位方案，切换到该应用时自动生效。内置 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode 六套应用方案，左右 Joy-Con 均可使用。默认方案与当前编辑方案分开选择。
 - 按键和摇杆方向在同一映射页编辑，四个方向均可配置单击、双击和长按。固定功能「切换左摇杆模式」「切换右摇杆模式」可自由绑定到任意按键，在鼠标模式和方向映射之间切换；方向动作仅在方向映射模式生效，编辑动作不会改变模式。默认使用方向映射。
-- 与 RcHarness 对齐的内置 Harness：ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode；支持添加其他应用。内置项显示安装与运行状态，WorkBuddy 兼容新旧应用标识；升级与导入配置会补齐内置项和应用方案并保留已有绑定，新 Harness 绑定对应应用方案。
+- 「应用绑定」页显示应用的安装与运行状态，也支持添加其他应用。内置应用与 RcHarness 一致，WorkBuddy 兼容新旧应用标识。升级与导入配置时保留已有绑定，自动补齐缺少的内置应用和方案，并为新增的内置应用绑定对应方案。
 - 内置与 RcHarness 对齐的 210 个组合动作；组合动作页面采用相同的双栏布局、多选标签、快捷键录制、等待时间滑块和独立滚动。名称单独保存，标签与步骤即时保存，支持嵌套引用与循环保护。启动与导入旧配置会补齐预设，保留已有动作和按键引用；已删除的预设不会在重启后恢复。
 - 与 RcHarness 一致的常用语库：16 条中英文内容、五向分配、单击/双击对应两段文本；可在按键映射中把“唤出常用语”绑定到左或右摇杆按下，通过悬浮面板选择并输入。
 - 「设置 → 配置导入与导出」支持 JSON 备份。导入时先预览，确认后才替换。每次替换会保留一份可在重启后恢复的配置。
 - 登录启动、启动时打开主面板、Dock 显示及跟随系统/浅色/深色主题。
-- 设置页支持手动检查更新，也可开启自动检查。更新由 Sparkle 提供签名校验，下载完成后在应用内确认并重启安装。
+- 设置页支持手动检查更新，也可开启自动检查。默认只检查正式版，勾选「包含预发布版」后两种检查都会包含预发布版。更新由 Sparkle 提供签名校验，下载完成后在应用内确认并重启安装。
 - 本机使用次数统计，支持今天、最近 7 天、全部范围及趋势图。
 - 初始化应答匹配与有限重试；断开、暂停、休眠、方案变化时释放合成按键。
 
@@ -123,13 +125,13 @@ JOY_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/JoyHarness.app
 `JOY_HARNESS_CONFIGURATION=debug` 可构建调试包。DMG 打包、Developer ID 签名、公证及通过版本标签发布的步骤见 [发布说明](docs/release.md)。
 应用内更新使用 SwiftPM 固定版本的 Sparkle 2.10.1。更新源、签名密钥和发布附件维护见 [应用更新说明](docs/app-updates.md)。
 
-无需连接手柄即可导出各页截图，使用隔离的临时配置，且不会启动硬件监听或发送系统输入：
+无需连接手柄即可导出各页截图。截图模式使用隔离的临时配置，不启动硬件监听，也不发送系统输入。加上 `--ready` 可以预览权限已授予时的界面，不影响实际系统授权。
 
 ```bash
 .build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-pages
 .build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-dark --dark --narrow
 .build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-right --controller joycon-2-right --populated
-.build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-chatgpt --key-profile chatgpt --narrow
+.build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-chatgpt --key-profile chatgpt --controller joycon-2-right --ready
 .build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-left --controller joycon-2-left --dark --narrow
 .build/JoyHarness.app/Contents/MacOS/JoyHarness --render-settings /tmp/joyharness-setup --setup-preview
 ```
@@ -144,7 +146,7 @@ JOY_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/JoyHarness.app
 - `DashboardModel.swift`：权限、方案持久化、前台应用切换和生命周期。
 - `DashboardView.swift` / `Editors.swift`：设置页面、控制器矢量图、编辑器。
 - `AppUpdateModel.swift`：Sparkle 生命周期、自动检查偏好和版本比较策略。
-- `SettingsStyle.swift` / `SettingsComponents.swift`：与 RcHarness 对齐的界面样式和组件。
+- `SettingsStyle.swift` / `SettingsComponents.swift`：各页面共享的颜色、布局和控件样式。
 - `StatisticsPage.swift`：按同一时间范围汇总指标、趋势和排行。
 - `SystemEventSender.swift`：沿用 RcHarness 的系统事件注入接口；测试使用替代输出，不向真实会话发事件。
 

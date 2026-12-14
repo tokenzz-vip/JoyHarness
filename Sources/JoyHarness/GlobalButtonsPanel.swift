@@ -1,12 +1,11 @@
 import SwiftUI
 
 struct GlobalButtonsPanel: View {
-    @Environment(\.appColorMode) private var colorMode
     @ObservedObject var model: DashboardModel
 
     var body: some View {
         SettingsPanel("全局按键 · \(model.controllerProfile.name)", symbol: "globe") {
-            Text("全局按键对当前手柄型号的所有方案和 Harness 生效。普通全局按键的第一项必选，动作在「按键映射」中编辑，未覆盖的手势沿用方案动作。")
+            Text("全局按键适用于该型号的所有方案。第一项普通按键必选。在「按键映射」中编辑动作，未覆盖的手势沿用各自方案。")
                 .font(SettingsStyle.Typography.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -52,8 +51,8 @@ struct GlobalButtonsPanel: View {
                         Button(role: .destructive) { model.removeGlobalButton(button.id) } label: {
                             Image(systemName: "trash").frame(width: 24, height: 24)
                         }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(colorMode.palette.destructiveTint)
+                        .buttonStyle(SettingsInlineButtonStyle())
+                        .foregroundStyle(SettingsStyle.Status.error)
                         .accessibilityLabel("删除全局按键：\(name)")
                         .help("删除此全局按键")
                     } else {
@@ -65,8 +64,7 @@ struct GlobalButtonsPanel: View {
             Button(action: model.addGlobalButton) {
                 Label("增加全局按键", systemImage: "plus")
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(colorMode.palette.selectionTint)
+            .controlSize(.small)
         }
     }
 }

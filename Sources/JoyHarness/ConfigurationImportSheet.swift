@@ -26,7 +26,7 @@ struct ConfigurationImportSheet: View {
                 Divider().gridCellUnsizedAxes(.horizontal)
                 countRow("全局按键", current.globalButtonCount, next.globalButtonCount)
                 countRow("键位方案", current.profiles.count, next.profiles.count)
-                countRow("Harness 应用及绑定", current.harnesses.count, next.harnesses.count)
+                countRow("应用绑定", current.harnesses.count, next.harnesses.count)
                 countRow("组合动作", current.macros.count, next.macros.count)
                 countRow("常用语", current.phrases.count, next.phrases.count)
                 countRow("五向分配", current.phraseAssignments.slots.count, next.phraseAssignments.slots.count)
@@ -38,7 +38,7 @@ struct ConfigurationImportSheet: View {
                 .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let errorMessage {
-                Text(errorMessage).font(SettingsStyle.Typography.body).foregroundStyle(.red)
+                Text(errorMessage).font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.Status.error)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             HStack {
@@ -48,12 +48,13 @@ struct ConfigurationImportSheet: View {
                 Button(preview.isRecovery ? "恢复配置" : "替换配置") {
                     do { try model.confirmConfigurationImport(preview.id) }
                     catch { errorMessage = "无法替换配置。\(error.localizedDescription)" }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(SettingsActionButtonStyle(prominent: true))
             }
         }
         .padding(SettingsStyle.pagePadding)
+        .buttonStyle(SettingsActionButtonStyle())
         .frame(width: 528)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsStyle.pageBackground)
     }
 
     private func countRow(_ title: String, _ current: Int, _ next: Int) -> some View {

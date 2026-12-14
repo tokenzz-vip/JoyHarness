@@ -18,27 +18,32 @@ enum DashboardPage: String, CaseIterable, Identifiable {
     case mapping, harnesses, profiles, macros, phrases, connection, settings, statistics
     var id: String { rawValue }
     var title: String {
-        switch self { case .mapping: "按键映射"; case .harnesses: "Harness"; case .profiles: "键位方案"
+        switch self { case .mapping: "按键映射"; case .harnesses: "应用绑定"; case .profiles: "键位方案"
         case .macros: "组合动作"; case .phrases: "常用语"; case .connection: "连接与摇杆"; case .settings: "设置"; case .statistics: "使用统计" }
     }
     var shortTitle: String {
         switch self {
-        case .mapping: "按键"; case .harnesses: "Harness"; case .profiles: "键位方案"
-        case .macros: "组合动作"; case .phrases: "常用语"; case .connection: "连接"; case .settings: "设置"; case .statistics: "统计"
+        case .mapping: "按键"
+        case .connection: "连接"
+        case .statistics: "统计"
+        default: title
         }
     }
     var symbol: String {
         switch self { case .mapping: "keyboard"; case .harnesses: "square.grid.2x2"; case .profiles: "rectangle.3.group"
-        case .macros: "square.3.layers.3d"; case .phrases: "text.bubble"; case .connection: "link"; case .settings: "gearshape"; case .statistics: "chart.bar.fill" }
+        case .macros: "square.3.layers.3d"; case .phrases: "text.bubble"; case .connection: "link"; case .settings: "gearshape"; case .statistics: "chart.bar" }
     }
 }
 
 @MainActor
 final class DashboardModel: ObservableObject {
     @Published var page = DashboardPage.mapping
-    let updates = AppUpdateModel()
+    let updates: AppUpdateModel
     let setup: SetupFlow
-    @Published private var storedConfiguration: StoredConfiguration
+    @Published private var storedConfiguration: StoredConfiguration {
+        didSet { macroLibrary = MacroLibrary(storedConfiguration.configuration.macros) }
+    }
+    private(set) var macroLibrary: MacroLibrary
     @Published var pendingConfigurationImport: ConfigurationImportPreview? {
         willSet {
             if (pendingConfigurationImport == nil) != (newValue == nil), let id = controllerSelection.deviceID {
@@ -58,7 +63,7 @@ final class DashboardModel: ObservableObject {
     @Published private(set) var controllerSelection: ControllerSelection
     @Published var devices: [ConnectedJoyCon] = []
     @Published var pressed: Set<ControllerInput> = []
-    @Published var snapshots: [String: JoyConSnapshot] = [:]
+    private var snapshots: [String: JoyConSnapshot] = [:]
     @Published var enabled = true
     @Published private(set) var notices: [DashboardNotice] = []
     private let scheduleNoticeDismissal: CommandQueue.Scheduler
@@ -106,7 +111,11 @@ final class DashboardModel: ObservableObject {
     }
     @Published var loginEnabled = SMAppService.mainApp.status == .enabled
     private let now: () -> TimeInterval
+    private let scheduleInputUpdate: CommandQueue.Scheduler
     private var lastReportTimes: [String: TimeInterval] = [:]
+    private var reportExpiry: DispatchWorkItem?
+    private var stickUpdate: DispatchWorkItem?
+    private var stickUpdateDeadline: TimeInterval?
     private let defaults: UserDefaults
     private let engine: InputEngine
     private let sender: SystemEventSender
@@ -114,12 +123,11 @@ final class DashboardModel: ObservableObject {
     private let harnessComposerFocus = HarnessComposerFocus()
     private var phrasePicker: PhrasePickerController? = nil
     private let transports: [ControllerTransport]
-    private var timer: Timer?
+    private var maintenanceTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var activeProfileID: UUID?
     private var statsDirty = false
     private var postedHolds: [ButtonMapping: Int] = [:]
-    private var tickCount = 0
     private var started = false
     private var harnessFocusRequest = UUID()
     private let preview: Bool
@@ -129,13 +137,16 @@ final class DashboardModel: ObservableObject {
     init(defaults: UserDefaults = .standard, preview: Bool = false,
          transports: [ControllerTransport]? = nil, inputEngine: InputEngine? = nil,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         scheduleInputUpdate: @escaping CommandQueue.Scheduler = CommandQueue.mainQueue,
          scheduleNoticeDismissal: @escaping CommandQueue.Scheduler = CommandQueue.mainQueue) {
         self.defaults = defaults; self.preview = preview
+        updates = AppUpdateModel(defaults: defaults)
         setup = SetupFlow(defaults: defaults)
         self.now = now
+        self.scheduleInputUpdate = scheduleInputUpdate
         self.scheduleNoticeDismissal = scheduleNoticeDismissal
         themeMode = AppThemeMode(rawValue: defaults.string(forKey: "JoyHarness.theme") ?? "") ?? .system
-        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(rawValue:)) ?? .iris
+        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(identifier:)) ?? .defaultMode
         openAtLaunch = defaults.object(forKey: "JoyHarness.openAtLaunch") as? Bool ?? true
         showDockIcon = defaults.object(forKey: "JoyHarness.showDockIcon") as? Bool ?? true
         controllerSelection = SettingsStorage.load(ControllerSelection.self, SettingsKeys.controller, defaults: defaults) ?? .init()
@@ -151,6 +162,7 @@ final class DashboardModel: ObservableObject {
             (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]
         }
         let initialConfiguration = StoredConfiguration(configuration: config, recovery: stored?.recovery)
+        macroLibrary = MacroLibrary(config.macros)
         storedConfiguration = initialConfiguration
         if config != valid || savedFields?["globalGestureOverrides"] as? Bool != true || savedFields?["voiceButtons"] == nil {
             SettingsStorage.save(initialConfiguration, SettingsKeys.configuration, defaults: defaults)
@@ -194,10 +206,9 @@ final class DashboardModel: ObservableObject {
         }
         engine.onStale = { [weak self] id in
             guard let self else { return }
-            self.phrasePicker?.model.dismiss()
             self.markDeviceStale(id)
             self.refreshPressed()
-            self.macros.cancel(); self.onMenuChange?()
+            self.onMenuChange?()
         }
         engine.buttonPressed = { [weak self] input in
             guard let self else { return }; self.statistics.record(input); self.statsDirty = true
@@ -235,6 +246,19 @@ final class DashboardModel: ObservableObject {
         return name
     }
     var selectedDeviceReady: Bool { selectedDevice?.ready == true }
+    /// The mapping switch may stay on while a device or permission is unavailable.
+    enum MappingStatus: String {
+        case paused = "已暂停"
+        case disconnected = "等待连接"
+        case permissionRequired = "待授权"
+        case active = "映射中"
+    }
+
+    var mappingStatus: MappingStatus {
+        if !enabled { return .paused }
+        if controllerSelection.profile != nil && setupReadiness.permissionHint != nil { return .permissionRequired }
+        return selectedDeviceReady ? .active : .disconnected
+    }
     var controllerConnectionStatus: String? {
         guard controllerSelection.profileID != nil else { return nil }
         return selectedDeviceReady ? "已连接" : "未连接"
@@ -277,55 +301,97 @@ final class DashboardModel: ObservableObject {
         onMenuChange?()
     }
     private func refreshPressed() {
-        guard let id = controllerSelection.deviceID, let snapshot = snapshots[id] else { pressed = []; return }
+        guard let id = controllerSelection.deviceID, let snapshot = snapshots[id] else {
+            if !pressed.isEmpty { pressed = [] }
+            return
+        }
         let next = snapshot.buttons.union(snapshot.stick.directions(side: controllerProfile.side, center: configuration.centers[id],
                                                                    deadzone: configuration.deadzone, previous: pressed))
         if pressed != next { pressed = next }
     }
     private func updateDevice(_ device: ConnectedJoyCon) {
-        let previous = devices.first { $0.id == device.id }
+        let previous: ConnectedJoyCon?
         if let index = devices.firstIndex(where: { $0.id == device.id }) {
-            if devices[index] != device { devices[index] = device }
-        } else { devices.append(device) }
+            previous = devices[index]
+            if previous != device { devices[index] = device }
+        } else {
+            previous = nil
+            devices.append(device)
+        }
         if device.ready, let previousID = device.previousID, controllerSelection.deviceID == previousID {
             controllerSelection.select(device)
             if configuration.centers[device.id] == nil, let center = configuration.centers[previousID] {
                 configuration.centers[device.id] = center
             }
             applyControllerSelection()
-        } else if controllerSelection.discover(device) {
-            applyControllerSelection()
+        } else if controllerSelection.deviceID == nil {
+            var selection = controllerSelection
+            if selection.discover(device) {
+                controllerSelection = selection
+                applyControllerSelection()
+            }
         }
         if previous?.ready != device.ready { onMenuChange?() }
     }
     private func receiveInput(id: String, profile: JoyConProfile, snapshot: JoyConSnapshot) {
-        lastReportTimes[id] = now()
-        let previous = snapshots[id]
-        if snapshots[id] != snapshot { snapshots[id] = snapshot }
+        let time = now()
+        lastReportTimes[id] = time
+        if reportExpiry == nil { scheduleReportExpiry(after: InputEngine.reportTimeout) }
+        let previous = snapshots.updateValue(snapshot, forKey: id)
         // Non-selected input remains available for device diagnostics and calibration.
         guard id == controllerSelection.deviceID else { return }
+        defer {
+            if previous?.buttons != snapshot.buttons || previous?.stick != snapshot.stick { refreshPressed() }
+            scheduleStickUpdate(at: time)
+        }
         if setup.isPresented {
             engine.receive(id: id, profile: profile, snapshot: snapshot)
-            if selectedDeviceReady, let previous {
+            if let previous, previous.buttons != snapshot.buttons, selectedDeviceReady {
                 setup.observeButtons(snapshot.buttons.subtracting(previous.buttons))
             }
-            refreshPressed()
             return
         }
-        if pendingConfigurationImport != nil { refreshPressed(); return }
-        if !recordingShortcut {
-            let pickerWasPresented = phrasePicker?.model.isPresented == true
-            // Record the modal report before it can dismiss the picker, so held inputs stay suppressed.
-            engine.receive(id: id, profile: profile, snapshot: snapshot)
-            if pickerWasPresented {
-                phrasePicker?.model.receive(snapshot, center: configuration.centers[id], deadzone: configuration.deadzone)
+        guard pendingConfigurationImport == nil, !recordingShortcut else { return }
+        let pickerWasPresented = phrasePicker?.model.isPresented == true
+        // Record the modal report before it can dismiss the picker, so held inputs stay suppressed.
+        engine.receive(id: id, profile: profile, snapshot: snapshot)
+        if pickerWasPresented {
+            phrasePicker?.model.receive(snapshot, center: configuration.centers[id], deadzone: configuration.deadzone)
+        }
+    }
+
+    private func scheduleStickUpdate(at time: TimeInterval) {
+        let next = engine.nextStickUpdate(at: time)
+        if let next, let scheduled = stickUpdateDeadline, scheduled <= next { return }
+        if stickUpdate == nil, next == nil { return }
+        stickUpdate?.cancel()
+        stickUpdate = nil
+        stickUpdateDeadline = next
+        guard let next else { return }
+        stickUpdate = scheduleInputUpdate(max(0, next - now())) { [weak self] in
+            guard let self else { return }
+            self.stickUpdate = nil
+            self.stickUpdateDeadline = nil
+            self.engine.tick()
+            self.scheduleStickUpdate(at: self.now())
+        }
+    }
+
+    // A report extends its device's deadline. Keep the existing wakeup and
+    // recheck the latest report times there to avoid scheduling work per packet.
+    private func scheduleReportExpiry(after delay: TimeInterval) {
+        reportExpiry = scheduleInputUpdate(delay) { [weak self] in
+            guard let self else { return }
+            self.reportExpiry = nil
+            self.expireStaleReports()
+            if let last = self.lastReportTimes.values.min() {
+                self.scheduleReportExpiry(after: max(0, last + InputEngine.reportTimeout - self.now()))
             }
         }
-        refreshPressed()
     }
     private func expireStaleReports() {
         let time = now()
-        let staleIDs = lastReportTimes.compactMap { id, last in time - last >= InputEngine.reportTimeout ? id : nil }
+        let staleIDs = lastReportTimes.compactMap { id, last in last + InputEngine.reportTimeout <= time ? id : nil }
         for id in staleIDs { markDeviceStale(id) }
         if !staleIDs.isEmpty {
             refreshPressed()
@@ -336,7 +402,12 @@ final class DashboardModel: ObservableObject {
     private func markDeviceStale(_ id: String) {
         lastReportTimes[id] = nil
         snapshots[id] = nil
-        if id == controllerSelection.deviceID { setup.resetTrial() }
+        if id == controllerSelection.deviceID {
+            engine.disconnect(id)
+            phrasePicker?.model.dismiss()
+            setup.resetTrial()
+            macros.cancel()
+        }
         if let index = devices.firstIndex(where: { $0.id == id }) {
             Log.app.notice("Controller input report timeout: \(self.devices[index].profile.id, privacy: .public)")
             devices[index].ready = false
@@ -365,8 +436,8 @@ final class DashboardModel: ObservableObject {
     var defaultProfile: KeyProfile { configuration.profiles.first { $0.id == configuration.defaultProfileID } ?? configuration.profiles[0] }
     var canAddProfile: Bool { configuration.profiles.filter { !DefaultKeyProfiles.presetIDs.contains($0.id) }.count < 100 }
     func mappingSummary(_ mapping: ButtonMapping) -> String {
-        guard mapping.action == .macro,
-              let macro = configuration.macros.first(where: { $0.id == mapping.macroID }) else { return mapping.summary }
+        guard mapping.action == .macro, let id = mapping.macroID,
+              let macro = macroLibrary[id] else { return mapping.summary }
         return DefaultMacros.cardTitle(for: macro)
     }
     var connectedDevices: [ConnectedJoyCon] { devices.filter(\.ready) }
@@ -418,17 +489,18 @@ final class DashboardModel: ObservableObject {
         observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rescan() }
         })
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }; self.engine.tick(); self.tickCount += 1
-                if self.tickCount % 30 == 0 { self.expireStaleReports() }
-                if self.tickCount % 120 == 0 { self.refreshPermissions(); self.flushStatistics() }
+                self?.refreshPermissions()
+                self?.flushStatistics()
             }
         }
-        if let timer { RunLoop.main.add(timer, forMode: .common) }
+        timer.tolerance = 0.2
+        maintenanceTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     func stop() {
-        suspend(); timer?.invalidate(); timer = nil
+        suspend(); maintenanceTimer?.invalidate(); maintenanceTimer = nil
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }; observers.removeAll()
         flushStatistics(); started = false
     }
@@ -439,6 +511,10 @@ final class DashboardModel: ObservableObject {
         engine.cancel()
         macros.cancel()
         transports.forEach { $0.stop() }
+        stickUpdate?.cancel(); stickUpdate = nil; stickUpdateDeadline = nil
+        reportExpiry?.cancel(); reportExpiry = nil
+        snapshots.removeAll(); lastReportTimes.removeAll()
+        refreshPressed()
     }
     func rescan() { guard !preview else { return }; suspend(); transports.forEach { $0.start() } }
     func beginEditing() {
@@ -473,6 +549,22 @@ final class DashboardModel: ObservableObject {
     func setDefaultProfile(_ id: UUID) {
         guard configuration.profiles.contains(where: { $0.id == id }) else { return }
         configuration.defaultProfileID = id
+    }
+    func restoreDefaultMapping(for profile: KeyProfile, selection: ControllerSelection) {
+        guard !setup.isPresented, controllerSelection == selection, selectedProfile == profile,
+              let index = configuration.profiles.firstIndex(where: { $0.id == profile.id }) else {
+            showNotice(.warning, "手柄选择或按键方案已变化，未恢复默认映射。")
+            return
+        }
+        var next = configuration
+        if let application = HarnessApplication.defaults.first(where: { DefaultKeyProfiles.id(for: $0) == profile.id }) {
+            next.profiles[index].mapping = DefaultKeyProfiles.profile(for: application, macros: next.macros).mapping
+        } else {
+            next.profiles[index].mapping = .defaults
+        }
+        if next.profiles[index] != profile, saveConfiguration(next) {
+            showNotice(.success, "已恢复「\(profile.name)」的默认映射。")
+        }
     }
     func editProfile(_ change: (inout KeyProfile) -> Void) {
         guard let index = configuration.profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
@@ -612,7 +704,7 @@ final class DashboardModel: ObservableObject {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.application]; panel.directoryURL = URL(fileURLWithPath: "/Applications")
         guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else { return }
         if configuration.harnesses.contains(where: { $0.matches(bundleID: id) }) {
-            showNotice(.warning, "这个应用已经有 Harness。", issue: .duplicateHarness(id), resolvedWhen: { model in
+            showNotice(.warning, "此应用已绑定键位方案。", issue: .duplicateHarness(id), resolvedWhen: { model in
                 !model.configuration.harnesses.contains { $0.matches(bundleID: id) }
             })
             return
@@ -629,11 +721,13 @@ final class DashboardModel: ObservableObject {
     func refreshPermissions() {
         let allowed = AXIsProcessTrusted()
         if accessibility && !allowed { engine.cancel(); macros.cancel() }
+        let oldStatus = mappingStatus
         if accessibility != allowed { accessibility = allowed }
         let monitoring = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
         if inputMonitoring != monitoring { inputMonitoring = monitoring }
         let bluetooth = CBManager.authorization == .allowedAlways
         if bluetoothGranted != bluetooth { bluetoothGranted = bluetooth }
+        if mappingStatus != oldStatus { onMenuChange?() }
     }
     func requestAccessibility() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
@@ -731,6 +825,9 @@ final class DashboardModel: ObservableObject {
         if unresolved.count != notices.count { notices = unresolved }
         applyProfile()
         if globalsChanged { engine.refreshPausedMapping() }
+        if previous.deadzone != stored.configuration.deadzone || previous.centers != stored.configuration.centers {
+            refreshPressed()
+        }
     }
     private func applyProfile() {
         let front = preview ? nil : NSWorkspace.shared.frontmostApplication
@@ -782,7 +879,7 @@ final class DashboardModel: ObservableObject {
                                                deadzone: configuration.deadzone, baseline: true)
                 }
             }
-        case .macro: if pressed, let macro = configuration.macros.first(where: { $0.id == mapping.macroID }) {
+        case .macro: if pressed, let id = mapping.macroID, let macro = macroLibrary[id] {
             macros.run(macro, library: configuration.macros)
         }
         default:

@@ -10,7 +10,7 @@ final class PhrasePickerModel: ObservableObject {
     @Published private(set) var phrases: [ControllerInput: SavedPhrase] = [:]
     @Published private(set) var message = PhrasePickerModel.instructions
     @Published private(set) var selectedInput: ControllerInput?
-    @Published var colorMode = AppColorMode.iris
+    @Published var colorMode = AppColorMode.defaultMode
     var onOutput: ((String) -> Void)?
     var onDismiss: (() -> Void)?
 
@@ -177,7 +177,7 @@ struct PhrasePickerView: View {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SettingsInlineButtonStyle())
                 .foregroundStyle(.secondary)
                 .help("关闭常用语（B、HOME、− 或 Esc）")
                 .accessibilityLabel("关闭常用语")
@@ -200,8 +200,7 @@ struct PhrasePickerView: View {
         .frame(width: Self.panelSize.width, height: Self.panelSize.height)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.08)) }
-        .environment(\.appColorMode, model.colorMode)
-        .tint(model.colorMode.palette.selectionTint)
+        .appColorMode(model.colorMode)
     }
 }
 
@@ -220,6 +219,7 @@ private final class PhrasePickerPanel: NSPanel {
 
 @MainActor
 struct PhrasePadView: View {
+    @Environment(\.appColorMode) private var colorMode
     let title: (ControllerInput) -> String
     let isAssigned: (ControllerInput) -> Bool
     let showsAssignmentMarks: Bool
@@ -238,7 +238,7 @@ struct PhrasePadView: View {
         ZStack {
             directionButton(.up, angle: -90); directionButton(.left, angle: 180); directionButton(.right, angle: 0); directionButton(.down, angle: 90)
             Button { onSelect(.a) } label: { keyLabel(.a).frame(width: 66 * scale, height: 66 * scale) }
-                .buttonStyle(PhrasePadKeyStyle(shape: Circle(), hovered: hoveredInput == .a, pressed: pressedInput == .a, focused: focusedInput == .a || selectedInput == .a)).focused($focusedInput, equals: .a)
+                .buttonStyle(PhrasePadKeyStyle(shape: Circle(), center: true, hovered: hoveredInput == .a, pressed: pressedInput == .a, focused: focusedInput == .a || selectedInput == .a)).focused($focusedInput, equals: .a)
                 .help("\(ControllerInput.a.label)：\(title(.a))")
                 .accessibilityLabel("\(ControllerInput.a.label)：\(title(.a))")
         }.frame(width: diameter, height: diameter).overlay { PhrasePadInputSurface(onSelect: onSelect, onHover: { hoveredInput = $0 }, onPress: { pressedInput = $0 }) }
@@ -251,8 +251,19 @@ struct PhrasePadView: View {
     }
     private func keyLabel(_ input: ControllerInput) -> some View {
         VStack(spacing: 6 * scale) {
-            if input == .a { Text("A").font(.system(size: 15 * scale, weight: .semibold)) } else { Image(systemName: input.symbol).font(.system(size: 15 * scale, weight: .medium)) }
-            HStack(spacing: 3 * scale) { Text(title(input)).font(.system(size: 11 * scale, weight: .medium)).lineLimit(1).truncationMode(.middle); if showsAssignmentMarks && isAssigned(input) { Image(systemName: "checkmark").font(.system(size: 7 * scale, weight: .semibold)).foregroundStyle(.secondary) } }.foregroundStyle(isAssigned(input) ? .primary : .secondary)
+            if input == .a {
+                Text("A").font(.system(size: 16 * scale, weight: .bold, design: .rounded))
+            } else {
+                Image(systemName: input.symbol).font(.system(size: 15 * scale, weight: .semibold))
+            }
+            HStack(spacing: 3 * scale) {
+                Text(title(input)).font(.system(size: 11 * scale, weight: .medium))
+                    .lineLimit(1).truncationMode(.middle)
+                if showsAssignmentMarks && isAssigned(input) {
+                    Image(systemName: "checkmark").font(.system(size: 7 * scale, weight: .semibold))
+                }
+            }
+            .foregroundStyle(input == .a ? colorMode.palette.actionLabel : isAssigned(input) ? .primary : .secondary)
         }.accessibilityHidden(true)
     }
 }
@@ -281,9 +292,24 @@ private struct PhrasePadSector: Shape {
 private struct PhrasePadKeyStyle<S: Shape>: ButtonStyle {
     @Environment(\.appColorMode) private var colorMode
     @Environment(\.colorScheme) private var colorScheme
-    let shape: S; let hovered: Bool; let pressed: Bool; let focused: Bool
+    let shape: S
+    var center = false
+    let hovered: Bool
+    let pressed: Bool
+    let focused: Bool
+
     func makeBody(configuration: ButtonStyle.Configuration) -> some View {
-        configuration.label.foregroundStyle(.primary).background { shape.fill(SettingsStyle.phrasePadKeyBackground(in: colorScheme)).overlay { shape.fill(Color.primary.opacity(configuration.isPressed || pressed ? 0.10 : hovered ? 0.05 : 0)) } }.overlay { shape.stroke(focused ? colorMode.palette.selectionTint : Color.primary.opacity(hovered ? 0.24 : 0.16), lineWidth: focused ? 2 : 1) }.contentShape(shape)
+        let fill = center ? colorMode.palette.actionTint : SettingsStyle.phrasePadKeyBackground(in: colorScheme)
+        configuration.label
+            .foregroundStyle(center ? colorMode.palette.actionLabel : Color.primary)
+            .background {
+                shape.fill(fill)
+                    .overlay { shape.fill(SettingsStyle.interactionTint(pressed: configuration.isPressed || pressed, hovered: hovered)) }
+            }
+            .overlay {
+                shape.stroke(focused ? colorMode.palette.selectionTint : Color.primary.opacity(hovered ? 0.25 : 0.14),
+                             lineWidth: focused ? 2 : 1)
+            }
+            .contentShape(shape)
     }
 }
-

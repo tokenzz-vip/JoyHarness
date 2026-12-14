@@ -52,31 +52,41 @@ struct StatisticsPage: View {
     var body: some View {
         let summary = StatisticsSummary(statistics: statistics, range: range)
         VStack(alignment: .leading, spacing: 16) {
-            Text("统计汇总所有手柄，同名按键合并计数。")
-                .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                metric("按键总次数", symbol: "keyboard", value: "\(summary.total)")
-                metric("使用天数", symbol: "calendar", value: "\(summary.activeDays)")
-                metric("最常用按键", symbol: "sparkle", value: summary.ranking.first.map { ControllerInput(rawValue: $0.key)?.label ?? $0.key } ?? "—")
+                metric("按键总次数", value: summary.total.formatted())
+                metric("使用天数", value: "\(summary.activeDays)")
+                metric("最常用按键", value: summary.ranking.first.map { ControllerInput(rawValue: $0.key)?.label ?? $0.key } ?? "—")
             }
             if summary.total == 0 {
                 SettingsPanel {
-                    VStack(spacing: 12) {
-                        Image(systemName: "chart.bar").font(.system(size: 32)).foregroundStyle(.tertiary)
-                        Text("此时间范围内还没有使用记录").font(.headline)
-                        Text("使用选中的手柄后，这里会显示次数、趋势和排行。统计仅保存在这台 Mac。")
-                            .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 35)
+                    SettingsEmpty(symbol: "chart.bar", title: "此时间范围内还没有使用记录",
+                                  detail: "使用选中的手柄后，这里会显示按键次数、趋势和排行。")
                 }
             } else {
-                SettingsPanel("每日按键次数", symbol: "chart.bar") {
-                    Chart(summary.days) { day in
-                        BarMark(x: .value("日期", day.date, unit: .day), y: .value("按键次数", day.count))
-                            .foregroundStyle(colorMode.palette.selectionTint).cornerRadius(3)
-                    }.frame(height: 185)
+                if range != .day {
+                    SettingsPanel("每日按键次数", symbol: "chart.bar") {
+                        Chart(summary.days) { day in
+                            BarMark(x: .value("日期", day.date, unit: .day), y: .value("按键次数", day.count))
+                                .foregroundStyle(colorMode.palette.graphicTint).cornerRadius(3)
+                                .annotation(position: .top) {
+                                    if range == .lastSevenDays {
+                                        Text(day.count.formatted()).font(SettingsStyle.Typography.caption)
+                                            .monospacedDigit().foregroundStyle(SettingsStyle.secondaryLabel)
+                                    }
+                                }
+                        }
+                        .chartYScale(range: .plotDimension(endPadding: 22))
+                        .frame(height: 176)
                         .accessibilityLabel("\(range.title)按键次数趋势，共 \(summary.total) 次")
+                    }
                 }
-                SettingsPanel("按键使用排行 · 全部按键", symbol: "chart.bar.xaxis") {
+                SettingsPanel(spacing: SettingsStyle.Spacing.controls) {
+                    HStack {
+                        SettingsPanelHeading(title: "按键使用排行", symbol: "list.number")
+                        Spacer()
+                        Text("各手柄同名按键合并计数")
+                            .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
+                    }
                     let rankedEntries = summary.ranking.enumerated().map {
                         RankingEntry(rank: $0.offset + 1, key: $0.element.key, value: $0.element.value)
                     }
@@ -95,7 +105,7 @@ struct StatisticsPage: View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             Text("\(entry.rank)")
                 .font(SettingsStyle.Typography.caption.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(entry.rank <= 3 ? colorMode.palette.selectionTint : .secondary)
+                .foregroundStyle(entry.rank <= 3 ? colorMode.palette.selectionTint : SettingsStyle.secondaryLabel)
                 .frame(width: 20, alignment: .leading)
             Text(ControllerInput(rawValue: entry.key)?.label ?? entry.key)
                 .font(SettingsStyle.Typography.body)
@@ -104,7 +114,7 @@ struct StatisticsPage: View {
             Spacer(minLength: 0)
             Text("\(entry.value) 次")
                 .font(SettingsStyle.Typography.body).monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsStyle.secondaryLabel)
                 .fixedSize(horizontal: true, vertical: false)
         }
         .frame(minHeight: 28)
@@ -112,19 +122,19 @@ struct StatisticsPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func metric(_ title: String, symbol: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Image(systemName: symbol)
-                    .foregroundStyle(colorMode.palette.selectionTint)
-                    .accessibilityHidden(true)
-            }
-            Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
+    private func metric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryLabel)
+            Text(value).font(.system(size: 26, weight: .semibold)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(SettingsStyle.panelPadding)
-            .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
-            .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(Color.primary.opacity(0.07)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(SettingsStyle.panelPadding)
+        .background(SettingsStyle.libraryBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
+                .strokeBorder(SettingsStyle.workspaceDivider)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

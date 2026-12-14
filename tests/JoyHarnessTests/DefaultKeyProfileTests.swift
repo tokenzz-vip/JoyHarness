@@ -89,6 +89,46 @@ struct DefaultKeyProfileTests {
 
 @MainActor
 struct KeyProfileModelTests {
+    @Test func restoringMappingUsesThePresetIDAndOnlyReplacesItsMapping() throws {
+        let suite = "JoyHarness.tests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DashboardModel(defaults: defaults, preview: true)
+        let chatGPT = HarnessApplication.chatGPT
+        model.selectProfile(DefaultKeyProfiles.id(for: chatGPT))
+        let renamed = model.saveProfile(name: "我的应用方案", replacing: model.selectedProfileID)
+        #expect(renamed)
+        model.editProfile { profile in
+            profile.mapping[.up] = .init(action: .copy)
+            profile.mapping[.c, .long] = .init(action: .paste)
+        }
+        let selection = model.controllerSelection
+        let profile = model.selectedProfile
+        var expected = model.configuration
+        let index = try #require(expected.profiles.firstIndex { $0.id == profile.id })
+        expected.profiles[index].mapping = DefaultKeyProfiles.profile(for: chatGPT, macros: expected.macros).mapping
+
+        model.restoreDefaultMapping(for: profile, selection: selection)
+
+        #expect(model.configuration == expected)
+        #expect(DashboardModel(defaults: defaults, preview: true).configuration == expected)
+    }
+
+    @Test func restoringMappingRejectsAConfirmationForAnOldSelectionOrMapping() {
+        let suite = "JoyHarness.tests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = DashboardModel(defaults: defaults, preview: true)
+        model.editProfile { $0.mapping[.up] = .init(action: .paste) }
+        let profile = model.selectedProfile
+        let selection = model.controllerSelection
+        model.selectControllerProfile(JoyConProfile.all[0])
+
+        model.restoreDefaultMapping(for: profile, selection: selection)
+        #expect(model.selectedProfile == profile)
+        model.editProfile { $0.mapping[.up] = .init(action: .copy) }
+        model.restoreDefaultMapping(for: profile, selection: model.controllerSelection)
+        #expect(model.selectedProfile.mapping[.up].action == .copy)
+    }
+
     @Test func editingAndDuplicatingDoNotChangeDefaultAndPersistIndependently() throws {
         let suite = "JoyHarness.tests.\(UUID())", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

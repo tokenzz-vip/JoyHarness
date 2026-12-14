@@ -13,6 +13,26 @@ private final class StickTestTransport: ControllerTransport {
 }
 
 struct StickDirectionTests {
+    @Test func calibratedDirectionsMatchOriginalThresholdsAcrossBothAxes() {
+        let center = StickCenter(x: 1875, y: 2110)
+        for side in JoyConSide.allCases {
+            let directions = ControllerInput.stickDirections(for: side)
+            for x in stride(from: 0, through: 4095, by: 195) {
+                for y in stride(from: 0, through: 4095, by: 195) {
+                    let stick = StickPosition(x: x, y: y)
+                    let vector = stick.normalized(center: center, deadzone: 0.18)
+                    for previous in [Set<ControllerInput>(), Set(directions.prefix(2)), Set(directions.suffix(2))] {
+                        let expected = zip(directions, [vector.y, -vector.y, -vector.x, vector.x]).compactMap { input, value in
+                            value > (previous.contains(input) ? 0.2 : 0.3) ? input : nil
+                        }
+                        let actual = stick.directions(side: side, center: center, deadzone: 0.18, previous: previous)
+                        #expect(actual == Set(expected))
+                    }
+                }
+            }
+        }
+    }
+
     @Test func deadzoneCalibrationDiagonalsAndHysteresis() {
         #expect(StickPosition.neutral.directions(side: .left, deadzone: 0.18).isEmpty)
         #expect(StickPosition(x: 4095, y: 4095).directions(side: .left, deadzone: 0.18) == [.leftStickUp, .leftStickRight])
@@ -56,6 +76,31 @@ struct StickDirectionTests {
 struct StickMappingRuntimeTests {
     private func snapshot(_ x: Int = 2048, _ y: Int = 2048, buttons: Set<ControllerInput> = []) -> JoyConSnapshot {
         .init(buttons: buttons, stick: .init(x: x, y: y), battery: 75, charging: false)
+    }
+
+    @Test func pointerPauseUsesTheCurrentRecoveryGestureAndIgnoresOtherDevices() {
+        let clock = TestClock(), engine = InputEngine(schedule: clock.schedule, now: { clock.time })
+        let controller = JoyConProfile.all[3]
+        engine.profile.mapping[.rightStickRight, .long] = .init(action: .toggleMode)
+        engine.selectDevice("chosen", baseline: snapshot())
+        engine.cycleStickMode(for: .right)
+        engine.setEnabled(false)
+        var actions: [RemoteAction] = []
+        engine.output = { if $1 { actions.append($0.action) } }
+        engine.receive(id: "chosen", profile: controller, snapshot: snapshot(4095))
+        clock.advance(0.3)
+        engine.disconnect("other")
+        engine.receive(id: "chosen", profile: controller, snapshot: snapshot(4095))
+        clock.advance(0.26)
+        #expect(actions == [.toggleMode])
+        #expect(engine.nextStickUpdate(at: clock.time) == 0.8)
+        engine.receive(id: "chosen", profile: controller, snapshot: snapshot())
+        engine.profile.mapping[.rightStickRight, .long] = .init()
+        engine.refreshPausedMapping()
+        engine.receive(id: "chosen", profile: controller, snapshot: snapshot(4095))
+        #expect(engine.nextStickUpdate(at: clock.time) == nil)
+        clock.advance(1)
+        #expect(actions == [.toggleMode])
     }
 
     @Test func pointerModeAccumulatesSmallMovementsAndStopsAtCenter() {

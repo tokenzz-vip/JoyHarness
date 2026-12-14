@@ -7,13 +7,19 @@ struct StickPosition: Equatable {
     func directions(side: JoyConSide, center: StickCenter? = nil, deadzone: Double,
                     previous: Set<ControllerInput> = []) -> Set<ControllerInput> {
         let vector = normalized(center: center, deadzone: deadzone)
-        let inputs = ControllerInput.stickDirections(for: side)
-        let values = [vector.y, -vector.y, -vector.x, vector.x]
         // Different enter/exit thresholds stop noise around the boundary from
         // repeatedly tapping actions. Returning to the deadzone always releases.
-        return Set(zip(inputs, values).compactMap { input, value in
-            value > (previous.contains(input) ? 0.2 : 0.3) ? input : nil
-        })
+        guard abs(vector.x) > 0.2 || abs(vector.y) > 0.2 else { return [] }
+        let inputs = ControllerInput.stickDirections(for: side)
+        var result: Set<ControllerInput> = []
+        func check(_ input: ControllerInput, _ value: Double) {
+            if value > 0.3 || (value > 0.2 && previous.contains(input)) { result.insert(input) }
+        }
+        check(inputs[0], vector.y)
+        check(inputs[1], -vector.y)
+        check(inputs[2], -vector.x)
+        check(inputs[3], vector.x)
+        return result
     }
     func normalized(center: StickCenter? = nil, deadzone: Double) -> (x: Double, y: Double) {
         let cx = center?.x ?? 2048, cy = center?.y ?? 2048

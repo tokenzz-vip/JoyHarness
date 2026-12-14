@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor
 struct MappingPage: View {
+    static let maximumWidth: CGFloat = 1120
+
     @Environment(\.appColorMode) private var colorMode
     @ObservedObject var model: DashboardModel
     let editing: ControllerInput?
@@ -11,10 +13,11 @@ struct MappingPage: View {
     var body: some View {
         VStack(spacing: SettingsStyle.Spacing.controls) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Picker("编辑方案", selection: Binding(get: { model.selectedProfileID }, set: model.selectProfile)) {
+                Picker("编辑方案", selection: Binding(get: { model.selectedProfileID }, set: { model.selectProfile($0) })) {
                     ForEach(model.configuration.profiles) { Text($0.name).tag($0.id) }
                 }
                 .font(SettingsStyle.Typography.body)
+                .tint(colorMode.palette.selectionTint)
                 .frame(minWidth: 195, idealWidth: 270, maxWidth: 300)
                 Button(action: onRenameProfile) { Image(systemName: "pencil") }
                     .accessibilityLabel("重命名当前按键方案")
@@ -30,43 +33,47 @@ struct MappingPage: View {
             .buttonStyle(SettingsActionButtonStyle())
             .padding(.horizontal, SettingsStyle.controlPadding)
             .padding(.vertical, SettingsStyle.Spacing.inline)
-            .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+            .background(SettingsStyle.panelBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
-                    .strokeBorder(SettingsStyle.workspaceDivider)
-                    .allowsHitTesting(false)
+                    .strokeBorder(SettingsStyle.workspaceDivider).allowsHitTesting(false)
             }
             ControllerMappingDiagram(model: model, editing: editing, onEdit: onEdit)
         }
-        .frame(maxWidth: 1120, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: Self.maximumWidth, maxHeight: .infinity, alignment: .top)
     }
 
     private var activeProfileStatus: some View {
         let profile = model.activeProfile
         let isEditingActiveProfile = profile.id == model.selectedProfileID
-        let title = isEditingActiveProfile ? "当前生效" : "生效方案"
+        let ready = model.mappingStatus == .active
+        let title = ready ? (isEditingActiveProfile ? "当前生效" : "生效方案") : "当前方案"
         return Group {
             if model.enabled {
                 HStack(spacing: 6) {
-                    Label(title, systemImage: isEditingActiveProfile ? "checkmark.circle.fill" : "checkmark.circle")
-                        .foregroundStyle(colorMode.palette.selectionTint)
-                        .fixedSize()
+                    Label {
+                        Text(title).foregroundStyle(ready ? SettingsStyle.Status.successText : SettingsStyle.secondaryLabel)
+                    } icon: {
+                        Image(systemName: ready ? "checkmark.circle.fill" : "rectangle.3.group")
+                            .foregroundStyle(ready ? SettingsStyle.Status.success : SettingsStyle.secondaryLabel)
+                    }
+                    .fixedSize()
                     if !isEditingActiveProfile {
                         Text(profile.name)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                 }
-                .help("当前生效的方案是「\(profile.name)」")
+                .help("当前方案为「\(profile.name)」")
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("生效方案")
+                .accessibilityLabel(ready ? "生效方案" : "当前方案")
                 .accessibilityValue(profile.name)
             } else {
                 Label("映射已暂停", systemImage: "pause.circle")
                     .foregroundStyle(.secondary)
             }
         }
-        .font(SettingsStyle.Typography.body)
+        .font(SettingsStyle.Typography.body.weight(.semibold))
     }
 
     private var bindingStatus: some View {
@@ -74,18 +81,17 @@ struct MappingPage: View {
         let description = bindings.isEmpty ? "编辑方案未绑定应用" : "编辑方案已绑定 \(bindings.map(\.name).joined(separator: "、"))"
         return HStack(spacing: SettingsStyle.Spacing.inline) {
             if bindings.isEmpty {
-                bindingIcon(nil)
                 Text("未绑定应用").foregroundStyle(.secondary).fixedSize()
             } else {
                 ViewThatFits(in: .horizontal) {
                     bindingIcons(bindings).fixedSize(horizontal: true, vertical: false)
                     ScrollView(.horizontal) { bindingIcons(bindings) }.frame(height: 26)
                 }
-                Text("已绑定").foregroundStyle(.secondary).fixedSize()
+                Text("已绑定").foregroundStyle(SettingsStyle.secondaryLabel).fixedSize()
             }
         }
         .font(SettingsStyle.Typography.body)
-        .frame(maxWidth: 166, alignment: .trailing)
+        .frame(maxWidth: 200, alignment: .trailing)
         .help(description)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
@@ -97,18 +103,18 @@ struct MappingPage: View {
         }
     }
 
-    private func bindingIcon(_ binding: HarnessBinding?) -> some View {
+    private func bindingIcon(_ binding: HarnessBinding) -> some View {
         Group {
-            if let url = binding?.installedApplicationURL {
+            if let url = binding.installedApplicationURL {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit().padding(2)
             } else {
-                HarnessIcon(size: 14).foregroundStyle(binding == nil ? Color.secondary : colorMode.palette.selectionTint)
+                HarnessIcon(size: 14).foregroundStyle(colorMode.palette.selectionTint)
             }
         }
         .frame(width: 20, height: 20)
         .background(Color(nsColor: .controlBackgroundColor), in: Circle())
         .overlay { Circle().strokeBorder(Color.primary.opacity(0.12)) }
-        .opacity(binding?.enabled == false ? 0.45 : 1)
+        .opacity(!binding.enabled ? 0.45 : 1)
     }
 }
 
@@ -118,17 +124,19 @@ struct ControllerMappingDiagram: View {
     @ObservedObject var model: DashboardModel
     var editing: ControllerInput? = nil
     var onEdit: ((ControllerInput, Gesture) -> Void)? = nil
-    @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredCard: ControllerInput?
     @State private var hoveredArtwork: ControllerInput?
     @FocusState private var focusedTrigger: TriggerFocus?
+    @FocusState private var focusedArtwork: ControllerInput?
 
     private struct TriggerFocus: Hashable {
         let input: ControllerInput
         let gesture: Gesture
     }
 
-    private var previewInput: ControllerInput? { editing ?? hoveredArtwork ?? hoveredCard ?? focusedTrigger?.input }
+    private var previewInput: ControllerInput? {
+        editing ?? hoveredArtwork ?? hoveredCard ?? focusedArtwork ?? focusedTrigger?.input
+    }
     private var emphasized: Set<ControllerInput> { model.pressed.union(previewInput.map { [$0] } ?? []) }
     private var side: JoyConSide { model.controllerProfile.side }
     private var columns: [[ControllerInput]] {
@@ -141,104 +149,123 @@ struct ControllerMappingDiagram: View {
     var body: some View {
         let columns = columns
         let rowCount = CGFloat(columns.map(\.count).max() ?? 1)
-        let gapCount = max(0, rowCount - 1)
         let maximumRowHeight: CGFloat = 68
-        let maximumRowSpacing = SettingsStyle.Spacing.controls
-        VStack(spacing: SettingsStyle.Spacing.sections) {
+        VStack(spacing: 0) {
             GeometryReader { proxy in
-                let centerWidth = min(224, max(180, proxy.size.width * 0.21))
-                let additionalSpace = proxy.size.height - rowCount * maximumRowHeight
-                let rowSpacing = min(maximumRowSpacing, max(SettingsStyle.Spacing.inline, additionalSpace / max(1, gapCount)))
-                let rowHeight = (proxy.size.height - rowSpacing * gapCount) / rowCount
+                let centerWidth = min(256, max(176, proxy.size.width * 0.22))
+                let gaps = rowCount - 1
+                let availableGap = (proxy.size.height - rowCount * maximumRowHeight) / max(1, gaps)
+                let rowSpacing = min(SettingsStyle.Spacing.controls, max(SettingsStyle.Spacing.inline, availableGap))
+                let rowHeight = max(0, (proxy.size.height - gaps * rowSpacing) / rowCount)
                 let columnWidth = (proxy.size.width - centerWidth) / 2
+                let artworkScale = min(proxy.size.height * 0.83 / JoyConArtwork.faceHeight,
+                                       (centerWidth - 36) / JoyConArtwork.faceWidth)
                 HStack(alignment: .top, spacing: 0) {
                     cardColumn(columns[0], height: rowHeight, spacing: rowSpacing).frame(width: columnWidth)
                     JoyConArtwork(side: side, pressed: emphasized,
-                                  onSelect: onEdit.map { edit in { edit($0, .single) } }, onHover: { hoveredArtwork = $0 },
-                                  generation: model.controllerProfile.generation, showsStickDirections: true)
+                                  onSelect: onEdit.map { edit in { edit($0, .single) } },
+                                  onHover: { if editing == nil { hoveredArtwork = $0 } },
+                                  generation: model.controllerProfile.generation, showsStickDirections: true,
+                                  focusedInput: $focusedArtwork)
+                        .fixedSize()
+                        .scaleEffect(artworkScale)
                         .frame(width: centerWidth, height: proxy.size.height)
                         .accessibilityHidden(onEdit == nil)
                     cardColumn(columns[1], height: rowHeight, spacing: rowSpacing).frame(width: columnWidth)
                 }
                 .overlayPreferenceValue(JoyConControlBounds.self) { anchors in
                     GeometryReader { geometry in
-                        Canvas { context, _ in
-                            for (column, inputs) in columns.enumerated() {
-                                for (row, input) in inputs.enumerated() {
-                                    guard let anchor = anchors[input] else { continue }
-                                    let target = geometry[anchor]
-                                    let fromLeft = column == 0
-                                    let direction: CGFloat = fromLeft ? 1 : -1
-                                    let start = CGPoint(x: fromLeft ? columnWidth + 3 : columnWidth + centerWidth - 3,
-                                                        y: CGFloat(row) * (rowHeight + rowSpacing) + rowHeight / 2)
-                                    let offsets = connectorOffsets(for: input)
-                                    let end = CGPoint(x: (fromLeft ? target.minX : target.maxX) + direction * offsets.inset,
-                                                      y: target.midY + offsets.tipY)
-                                    let faceEdge = geometry.size.width / 2 - direction * JoyConArtwork.faceWidth / 2
-                                    let edge = fromLeft ? min(faceEdge, end.x) : max(faceEdge, end.x)
-                                    let entry = CGPoint(x: edge, y: target.midY + offsets.entryY)
-                                    let lane = edge - direction * 12
-                                    let isEmphasized = emphasized.contains(input)
-                                    let color = isEmphasized ? colorMode.palette.selectionTint : SettingsStyle.workspaceDivider
-                                    let width: CGFloat = model.pressed.contains(input) ? 2 : isEmphasized ? 1.5 : 1
-                                    var guide = Path()
-                                    guide.move(to: start)
-                                    guide.addCurve(to: entry,
-                                                   control1: CGPoint(x: lane, y: start.y), control2: CGPoint(x: lane, y: entry.y))
-                                    context.stroke(guide, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
-                                    guard isEmphasized else { continue }
-                                    var leader = Path()
-                                    leader.move(to: entry)
-                                    if entry.y == end.y {
-                                        leader.addLine(to: end)
-                                    } else {
-                                        leader.addCurve(to: end,
-                                                        control1: CGPoint(x: end.x - direction * 14, y: entry.y),
-                                                        control2: CGPoint(x: end.x - direction * 7, y: end.y))
+                        ZStack {
+                            ForEach(connectors(columns: columns, anchors: anchors, in: geometry,
+                                               columnWidth: columnWidth, centerWidth: centerWidth,
+                                               faceWidth: JoyConArtwork.faceWidth * artworkScale,
+                                               rowHeight: rowHeight, rowSpacing: rowSpacing)) { connector in
+                                let highlighted = emphasized.contains(connector.id)
+                                let color = highlighted ? colorMode.palette.selectionTint : SettingsStyle.workspaceDivider
+                                let width: CGFloat = model.pressed.contains(connector.id) ? 2.5 : highlighted ? 2 : 1
+                                connector.path
+                                    .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+                                    .background {
+                                        if highlighted {
+                                            connector.path.stroke(SettingsStyle.pageBackground, lineWidth: width + 1.5)
+                                        }
                                     }
-                                    leader.move(to: CGPoint(x: end.x - direction * 4, y: end.y - 2.5))
-                                    leader.addLine(to: end)
-                                    leader.addLine(to: CGPoint(x: end.x - direction * 4, y: end.y + 2.5))
-                                    context.stroke(leader, with: .color(color),
-                                                   style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-                                }
+                                    .zIndex(highlighted ? 1 : 0)
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
             }
-            .frame(maxHeight: rowCount * maximumRowHeight + gapCount * maximumRowSpacing)
-            VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-                HStack(spacing: SettingsStyle.Spacing.inline) {
-                    Label("摇杆方向", systemImage: "l.joystick")
-                        .font(SettingsStyle.Typography.body.weight(.semibold))
-                    Text(stickModeLabel)
-                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
-                    Rectangle().fill(SettingsStyle.workspaceDivider).frame(height: 1)
-                }
-                HStack(spacing: SettingsStyle.Spacing.inline) {
-                    ForEach(ControllerInput.stickDirections(for: side)) { input in
-                        mappingCard(input, height: 64)
-                    }
-                }
-            }
+            .frame(maxHeight: rowCount * maximumRowHeight + (rowCount - 1) * SettingsStyle.Spacing.controls)
+            Spacer(minLength: SettingsStyle.Spacing.sections)
+            stickCards
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .onChange(of: editing) { _, _ in
-            hoveredCard = nil
-            hoveredArtwork = nil
-        }
+        .onDisappear(perform: clearHover)
+        .onChange(of: editing) { _, _ in clearHover() }
+        .onChange(of: focusedTrigger) { _, focus in if focus != nil { clearHover() } }
+        .onChange(of: focusedArtwork) { _, focus in if focus != nil { clearHover() } }
         .onChange(of: model.controllerProfile.id) { _, _ in
-            hoveredCard = nil
-            hoveredArtwork = nil
+            clearHover()
+            focusedTrigger = nil
+            focusedArtwork = nil
         }
     }
 
-    private var stickModeLabel: String {
-        let mode = model.currentStickMode(for: side)
-        return onEdit == nil && mode == .pointer ? "鼠标模式 · 方向绑定暂停" : mode.label
+    private func clearHover() {
+        hoveredCard = nil
+        hoveredArtwork = nil
+    }
+
+    private struct Connector: Identifiable {
+        let id: ControllerInput
+        let path: Path
+    }
+
+    // SwiftUI strokes avoid the Canvas renderer on Intel virtual machines.
+    private func connectors(columns: [[ControllerInput]], anchors: [ControllerInput: Anchor<CGRect>],
+                            in geometry: GeometryProxy, columnWidth: CGFloat, centerWidth: CGFloat,
+                            faceWidth: CGFloat, rowHeight: CGFloat, rowSpacing: CGFloat) -> [Connector] {
+        let highlighted = emphasized
+        return columns.enumerated().flatMap { column, inputs in
+            let fromLeft = column == 0
+            let direction: CGFloat = fromLeft ? 1 : -1
+            let startX = fromLeft ? columnWidth + 3 : columnWidth + centerWidth - 3
+            let faceEdge = geometry.size.width / 2 - direction * faceWidth / 2
+            let stride = rowHeight + rowSpacing
+            let firstCenterY = rowHeight / 2
+            return inputs.enumerated().compactMap { row, input -> Connector? in
+                guard let anchor = anchors[input] else { return nil }
+                let target = geometry[anchor]
+                let offsets = connectorOffsets(for: input)
+                let scale = faceWidth / JoyConArtwork.faceWidth
+                let start = CGPoint(x: startX, y: firstCenterY + CGFloat(row) * stride)
+                let end = CGPoint(x: (fromLeft ? target.minX : target.maxX) + direction * offsets.inset * scale,
+                                  y: target.midY + offsets.tipY * scale)
+                let edge = fromLeft ? min(faceEdge, end.x) : max(faceEdge, end.x)
+                let entry = CGPoint(x: edge, y: target.midY + offsets.entryY * scale)
+                let lane = edge - direction * 12
+                var path = Path()
+                path.move(to: start)
+                path.addCurve(to: entry, control1: CGPoint(x: lane, y: start.y),
+                              control2: CGPoint(x: lane, y: entry.y))
+                if highlighted.contains(input) {
+                    if entry.y == end.y {
+                        path.addLine(to: end)
+                    } else {
+                        path.addCurve(to: end, control1: CGPoint(x: end.x - direction * 14, y: entry.y),
+                                      control2: CGPoint(x: end.x - direction * 7, y: end.y))
+                    }
+                    path.move(to: CGPoint(x: end.x - direction * 4, y: end.y - 2.5))
+                    path.addLine(to: end)
+                    path.addLine(to: CGPoint(x: end.x - direction * 4, y: end.y + 2.5))
+                }
+                return Connector(id: input, path: path)
+            }
+        }
     }
 
     private func connectorOffsets(for input: ControllerInput) -> (inset: CGFloat, tipY: CGFloat, entryY: CGFloat) {
@@ -264,41 +291,92 @@ struct ControllerMappingDiagram: View {
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
         return Group {
             if model.voiceInput == input {
-                voiceCard(input, height: height)
+                voiceCard(input)
             } else {
-                gestureCard(input, pressed: pressed)
-                    .padding(.horizontal, SettingsStyle.Spacing.inline)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: height)
+                VStack(alignment: .leading, spacing: 2) {
+                    cardTitle(input)
+                        .padding(.horizontal, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 0) {
+                        ForEach(Gesture.allCases) { trigger in
+                            triggerButton(input, trigger: trigger)
+                            if trigger != Gesture.allCases.last {
+                                SettingsStyle.workspaceDivider.frame(width: 1)
+                                    .padding(.vertical, 3).accessibilityHidden(true)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, SettingsStyle.compactControlPadding)
+                .padding(.vertical, height < 60 ? 3 : 5)
             }
         }
-        .background(active ? colorMode.palette.selectionTint.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.panelBackground, in: shape)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(active ? colorMode.palette.selectionBackground : SettingsStyle.panelBackground, in: shape)
         .overlay {
-            shape.strokeBorder(active ? colorMode.palette.selectionTint.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider)
+            shape.strokeBorder(active ? colorMode.palette.selectionTint : SettingsStyle.workspaceDivider,
+                               lineWidth: pressed ? 2 : 1)
                 .allowsHitTesting(false)
         }
-        .onHover { hovering in
-            if hovering { hoveredCard = input }
-            else if hoveredCard == input { hoveredCard = nil }
+        .contentShape(shape)
+        .onHover { updateHover($0, input: input) }
+    }
+
+    private func cardTitle(_ input: ControllerInput) -> some View {
+        HStack(spacing: 5) {
+            if model.voiceInput == input {
+                Image(systemName: "mic").font(.system(size: 11))
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            Text(input.label).font(SettingsStyle.Typography.body.weight(.semibold))
+                .foregroundStyle(emphasized.contains(input) ? colorMode.palette.selectionTint : .primary)
+            Spacer(minLength: 0)
+            if model.globalButton(for: input) != nil || model.voiceInput == input {
+                Text("全局").font(.system(size: 11, weight: .medium)).foregroundStyle(colorMode.palette.selectionTint)
+            }
+            if model.pressed.contains(input) {
+                Circle().fill(colorMode.palette.selectionTint).frame(width: 5, height: 5)
+                    .accessibilityLabel("已按下")
+            }
         }
     }
 
-    private func voiceCard(_ input: ControllerInput, height: CGFloat) -> some View {
+    private func updateHover(_ hovering: Bool, input: ControllerInput) {
+        guard editing == nil else { return }
+        if hovering { hoveredCard = input }
+        else if hoveredCard == input { hoveredCard = nil }
+    }
+
+    private var stickCards: some View {
+        VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
+            HStack(spacing: SettingsStyle.Spacing.inline) {
+                Label("摇杆方向", systemImage: "dpad").font(SettingsStyle.Typography.body.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if model.currentStickMode(for: side) == .pointer {
+                    Text(onEdit == nil ? "鼠标模式 · 方向绑定暂停" : "鼠标模式已开启")
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                }
+                SettingsStyle.workspaceDivider.frame(height: 1).accessibilityHidden(true)
+            }
+            HStack(spacing: SettingsStyle.Spacing.inline) {
+                ForEach(ControllerInput.stickDirections(for: side)) { input in
+                    mappingCard(input, height: 72)
+                }
+            }
+        }
+    }
+
+    private func voiceCard(_ input: ControllerInput) -> some View {
         let shortcut = model.voiceButton.shortcut
         let summary = "\(shortcut.mode.title) · \(shortcut.label)"
         let label = VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Label(input.label, systemImage: "mic").font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text("全局").foregroundStyle(colorMode.palette.selectionTint)
-            }
-            Text(summary).foregroundStyle(.secondary).lineLimit(1)
+            cardTitle(input)
+            Text(summary).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary).lineLimit(2)
         }
-        .font(SettingsStyle.Typography.caption)
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: height)
+        .padding(.horizontal, SettingsStyle.controlPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
 
         return Group {
@@ -311,27 +389,8 @@ struct ControllerMappingDiagram: View {
                 label.help(summary).accessibilityElement(children: .ignore)
             }
         }
-        .accessibilityLabel(input.label)
+        .accessibilityLabel("\(input.label)，全局语音按键")
         .accessibilityValue(summary)
-    }
-
-    private func gestureCard(_ input: ControllerInput, pressed: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Label(input.label, systemImage: input.symbol).fontWeight(.semibold)
-                Spacer(minLength: 0)
-                if model.globalButton(for: input) != nil {
-                    Text("全局")
-                        .foregroundStyle(colorMode.palette.selectionTint)
-                        .accessibilityLabel("全局按键")
-                }
-                if pressed { Circle().fill(.green).frame(width: 6, height: 6) }
-            }
-            .font(SettingsStyle.Typography.caption)
-            HStack(spacing: 4) {
-                ForEach(Gesture.allCases) { trigger in triggerButton(input, trigger: trigger) }
-            }
-        }
     }
 
     private func triggerButton(_ input: ControllerInput, trigger: Gesture) -> some View {
@@ -340,25 +399,27 @@ struct ControllerMappingDiagram: View {
             : model.mappingForEditing(input, gesture: trigger)
         let configured = mapping.action != .disabled
         let title = model.mappingSummary(mapping)
+        let scope = model.globalButton(for: input) == nil ? "" : "全局按键，"
         let focus = TriggerFocus(input: input, gesture: trigger)
-        let label = VStack(alignment: .leading, spacing: 2) {
-            Text(trigger.label).font(SettingsStyle.Typography.caption)
-                .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
-                .lineLimit(1)
+        let label = VStack(alignment: .leading, spacing: 1) {
+            Text(trigger.label)
+                .font(.system(size: 11)).foregroundStyle(SettingsStyle.secondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
             if configured {
                 Text(title)
-                    .font(SettingsStyle.Typography.caption.weight(.semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.primary)
-                    .lineLimit(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.92)
             } else {
                 Image(systemName: onEdit == nil ? "minus" : "plus")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(Rectangle())
 
         return Group {
@@ -366,13 +427,14 @@ struct ControllerMappingDiagram: View {
                 Button { onEdit(input, trigger) } label: { label }
                     .buttonStyle(MappingTriggerButtonStyle(isFocused: focusedTrigger == focus))
                     .focused($focusedTrigger, equals: focus)
+                    .focusEffectDisabled()
             } else {
                 label.accessibilityElement(children: .ignore)
             }
         }
         .help("\(input.label) · \(trigger.label)：\(title)")
-        .accessibilityLabel("\(input.label)\(trigger.label)")
-        .accessibilityValue(title)
+        .accessibilityLabel("\(scope)\(input.label)\(trigger.label)")
+        .accessibilityValue(configured ? title : "未设置")
     }
 }
 
@@ -391,10 +453,10 @@ private struct MappingTriggerButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-            let color = configuration.isPressed || hovered ? SettingsStyle.buttonBackground : .clear
+            let color = SettingsStyle.interactionTint(pressed: configuration.isPressed, hovered: hovered)
             configuration.label.background {
                 shape.fill(color)
-                    .overlay { shape.strokeBorder(isFocused ? colorMode.palette.selectionTint : .clear) }
+                    .overlay { shape.strokeBorder(isFocused ? colorMode.palette.selectionTint : .clear, lineWidth: 2) }
                     .allowsHitTesting(false)
             }
             .onHover { hovered = $0 }

@@ -73,7 +73,7 @@ struct MacrosPage: View {
         let macros = visibleMacros
         let tags = model.macroTags
         return VStack(spacing: 0) {
-            SettingsLibraryHeader(title: "组合动作") {
+            SettingsLibraryHeader(title: "动作库", count: macros.count) {
                 Button("管理标签", systemImage: "tag") { showsTagManager = true }
                     .labelStyle(.iconOnly)
                     .buttonStyle(SettingsActionButtonStyle())
@@ -86,6 +86,7 @@ struct MacrosPage: View {
             }
             VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
                 SettingsSearchField(prompt: "搜索组合动作", query: $query)
+                    .onExitCommand { query = "" }
                 tagFilterPicker.accessibilityLabel("按标签筛选组合动作")
             }
             .padding(.horizontal, SettingsStyle.Spacing.groups)
@@ -107,7 +108,7 @@ struct MacrosPage: View {
                                 query = ""
                                 selectedTagIDs.removeAll()
                             }
-                                .buttonStyle(.link)
+                                .buttonStyle(SettingsLinkStyle())
                         }
                         ForEach(macros) { macro in
                             let summary = tags.filter { macro.tagIDs.contains($0.id) }.map(\.name).joined(separator: " · ")
@@ -118,7 +119,7 @@ struct MacrosPage: View {
                                             .help(macro.name)
                                         Text(summary.isEmpty ? "\(macro.steps.count) 个步骤" : "\(macro.steps.count) 个步骤 · \(summary)")
                                             .font(SettingsStyle.Typography.caption)
-                                            .foregroundStyle(Color.secondary)
+                                            .foregroundStyle(SettingsStyle.secondaryLabel)
                                             .lineLimit(1)
                                             .help(summary)
                                     }
@@ -174,13 +175,14 @@ struct MacrosPage: View {
         return SettingsPanel("编辑组合动作", symbol: "slider.horizontal.3") {
             HStack {
                 TextField("组合动作名称", text: $macroNameDraft)
+                    .accessibilityLabel("组合动作名称")
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { saveName(macro.id) }
                 Button("保存名称") { saveName(macro.id) }
                     .disabled(nameError != nil || macroNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) == macro.name)
             }
             if let nameError {
-                Text(nameError).font(.caption).foregroundStyle(.red)
+                Text(nameError).font(.caption).foregroundStyle(SettingsStyle.Status.error)
             }
             tagEditor(macro)
             Divider()
@@ -198,13 +200,21 @@ struct MacrosPage: View {
                                     Text("步骤 \((macro.steps.firstIndex(where: { $0.id == step.id }) ?? 0) + 1)")
                                         .font(SettingsStyle.Typography.body.weight(.semibold))
                                     Spacer()
-                                    Button { steps.wrappedValue.removeAll { $0.id == step.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("移除步骤")
+                                    Button(role: .destructive) { steps.wrappedValue.removeAll { $0.id == step.id } } label: {
+                                        Image(systemName: "minus.circle").frame(width: 24, height: 24)
+                                    }
+                                    .buttonStyle(SettingsInlineButtonStyle())
+                                    .foregroundStyle(SettingsStyle.Status.error)
+                                    .accessibilityLabel("移除步骤")
+                                    .help("移除步骤")
                                 }
                                 MacroActionEditor(value: $step.mapping, model: model, parentMacroID: macro.id,
                                                   keyboardShortcut: $keyboardShortcut)
                                 HStack {
-                                    Text("执行后等待").font(.caption).foregroundStyle(Color.secondary)
+                                    Text("执行后等待").font(.caption).foregroundStyle(SettingsStyle.secondaryLabel)
                                     Slider(value: $step.delay, in: 0...3, step: 0.1)
+                                        .accessibilityLabel("执行后等待")
+                                        .accessibilityValue(String(format: "%.1f 秒", step.delay))
                                     Text(String(format: "%.1f 秒", step.delay)).font(.caption.monospacedDigit()).frame(width: 45)
                                 }
                             }
@@ -227,9 +237,10 @@ struct MacrosPage: View {
                 Button("删除组合动作", role: .destructive) {
                     deleting = true
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(model.colorMode.palette.destructiveTint)
                 Spacer()
+                Text("步骤和标签自动保存")
+                    .font(SettingsStyle.Typography.caption)
+                    .foregroundStyle(SettingsStyle.secondaryLabel)
                 Button("绑定到手柄") { model.requestMacroBinding(macro.id) }
                     .buttonStyle(SettingsActionButtonStyle(prominent: true)).disabled(macro.steps.isEmpty)
             }

@@ -3,11 +3,6 @@ import SwiftUI
 
 typealias DashboardStyle = SettingsStyle
 
-private enum Style {
-    static let left = Color(red: 0.13, green: 0.65, blue: 0.77)
-    static let right = Color(red: 0.94, green: 0.37, blue: 0.30)
-}
-
 struct DashboardView: View {
     @ObservedObject var model: DashboardModel
     @State private var statisticsRange = StatisticsRange.lastSevenDays
@@ -41,20 +36,24 @@ struct DashboardView: View {
             VStack(spacing: 0) {
                 header
                 Divider()
-                if [.profiles, .macros, .phrases, .connection].contains(model.page) {
+                if model.page == .settings, !model.notices.isEmpty {
+                    noticeRows(inline: true)
+                        .padding(.horizontal, DashboardStyle.pagePadding)
+                        .padding(.top, SettingsStyle.Spacing.controls)
+                }
+                if [.macros, .phrases, .connection].contains(model.page) {
                     content
-                } else if model.page == .mapping {
+                } else if [.mapping, .profiles].contains(model.page) {
                     content
                         .padding(DashboardStyle.pagePadding)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    mappingFooter
+                    if model.page == .mapping { mappingFooter }
                 } else {
                     ScrollView {
                         content
                             .padding(DashboardStyle.pagePadding)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-                    .scrollIndicators(model.page == .statistics ? .never : .automatic)
                     .id(model.page)
                 }
                 if let deleted = model.phraseDeletionUndoStack.last {
@@ -66,7 +65,6 @@ struct DashboardView: View {
             .ignoresSafeArea(.container, edges: .top)
         }
         .background(SettingsStyle.pageBackground)
-        .tint(model.colorMode.palette.selectionTint)
         .confirmationDialog("清除使用统计？", isPresented: $clearStatisticsVisible, titleVisibility: .visible) {
             Button("清除统计", role: .destructive, action: model.clearStatistics)
             Button("取消", role: .cancel) {}
@@ -110,99 +108,109 @@ struct DashboardView: View {
                 let preferred: ControllerInput = model.controllerProfile.side == .left ? .up : .a
                 editing = model.voiceInput == preferred
                     ? model.controllerInputs.first { $0 != model.voiceInput } : preferred
+            } else {
+                editing = nil
             }
         }
         .overlay(alignment: .topTrailing) {
-            VStack(alignment: .trailing, spacing: SettingsStyle.Spacing.inline) {
-                if let issue = model.notices.last(where: { $0.level.autoDismissAfter == nil }) {
-                    DashboardNoticeView(notice: issue) { model.dismissNotice(issue.id) }
-                }
-                if let transient = model.notices.last(where: { $0.level.autoDismissAfter != nil }) {
-                    DashboardNoticeView(notice: transient) { model.dismissNotice(transient.id) }
-                }
+            if model.page != .settings {
+                noticeRows(inline: false)
+                    .padding(.top, SettingsStyle.pageHeaderHeight)
+                    .padding(.trailing, SettingsStyle.pagePadding)
             }
-            .padding(.top, SettingsStyle.pageHeaderHeight)
-            .padding(.trailing, SettingsStyle.pagePadding)
         }
-        .environment(\.appColorMode, model.colorMode)
+        .appColorMode(model.colorMode)
     }
+
+    private func noticeRows(inline: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: SettingsStyle.Spacing.inline) {
+            if let issue = model.notices.last(where: { $0.level.autoDismissAfter == nil }) {
+                DashboardNoticeView(notice: issue, inline: inline) { model.dismissNotice(issue.id) }
+            }
+            if let transient = model.notices.last(where: { $0.level.autoDismissAfter != nil }) {
+                DashboardNoticeView(notice: transient, inline: inline) { model.dismissNotice(transient.id) }
+            }
+        }
+    }
+
     private var sidebar: some View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 Image(nsImage: BrandAssets.applicationIcon)
-                    .resizable().scaledToFit().frame(width: 64, height: 64).accessibilityHidden(true)
+                    .resizable().scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
                 Text("JoyHarness").font(.system(size: 15, weight: .semibold))
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 12).padding(.bottom, 20)
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 2) {
-                    ForEach(DashboardPage.allCases.filter { $0 != .statistics }) { page in nav(page) }
+                    ForEach(DashboardPage.allCases.filter { $0 != .statistics }) { nav($0) }
                 }
             }
             nav(.statistics).padding(.bottom, 10)
         }
         .frame(maxHeight: .infinity)
-        .background {
-            if let sidebar = model.colorMode.palette.sidebarBackground {
-                sidebar.ignoresSafeArea(.container, edges: .top)
-            } else {
-                SettingsStyle.pageBackground
-            }
-        }
+        .background(SettingsStyle.navigationBackground.ignoresSafeArea(.container, edges: .top))
     }
+
     private func nav(_ page: DashboardPage) -> some View {
-        Button {
-            model.page = page
-        } label: {
-            VStack(spacing: 8) {
+        let selected = model.page == page
+        let palette = model.colorMode.palette
+        return Button { model.page = page } label: {
+            VStack(spacing: 7) {
                 Group {
-                    if page == .harnesses {
-                        HarnessIcon()
-                    } else {
-                        Image(systemName: page.symbol)
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 22, weight: .regular))
-                    }
+                    if page == .harnesses { HarnessIcon(size: 22) }
+                    else { Image(systemName: page.symbol).font(.system(size: 22)) }
                 }
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
-                Text(page.shortTitle).font(.system(size: 12, weight: .medium)).frame(height: 16)
+                Text(page.shortTitle)
+                    .font(SettingsStyle.Typography.caption.weight(selected ? .semibold : .regular))
+                    .frame(height: 16)
             }
-            .frame(maxWidth: .infinity).frame(height: 72)
+            .frame(maxWidth: .infinity).frame(height: 64)
+            .foregroundStyle(selected ? palette.selectionTint : Color.primary.opacity(0.78))
+            .background(selected ? palette.selectionBackground : .clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(model.page == page ? model.colorMode.palette.selectionTint : Color.primary.opacity(0.76))
-        .background(model.page == page ? model.colorMode.palette.selectionBackground : .clear)
+        .buttonStyle(SettingsInlineButtonStyle())
+        .help(page.title)
         .accessibilityLabel(page.title)
-        .accessibilityAddTraits(model.page == page ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
     private var header: some View {
         HStack(spacing: 16) {
-            HStack(spacing: SettingsStyle.Spacing.groups) {
-                Text(model.page.title).font(SettingsStyle.Typography.pageTitle).accessibilityAddTraits(.isHeader)
-                if model.page != .statistics {
-                    Toggle("手柄映射", isOn: Binding(get: { model.enabled }, set: model.setEnabled))
-                        .toggleStyle(SettingsSwitchStyle()).controlSize(.small).font(SettingsStyle.Typography.body)
-                        .help("仅选中的手柄生效；关闭后可从此处或菜单栏恢复。")
-                }
-            }.fixedSize()
+            Text(model.page.title).font(SettingsStyle.Typography.pageTitle)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if model.page == .statistics {
                 Picker("时间范围", selection: $statisticsRange) {
                     ForEach(StatisticsRange.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).frame(width: 230)
-                Button("清除统计") { clearStatisticsVisible = true }.buttonStyle(.bordered).controlSize(.small)
-                Label("数据仅存本机", systemImage: "lock").font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                Button("清除统计", role: .destructive) { clearStatisticsVisible = true }
+                    .controlSize(.small).disabled(model.statistics.total == 0)
+                Label("数据仅存本机", systemImage: "lock").font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
             } else {
-                stickModeStatus
+                if model.enabled { stickModeStatus }
+                mappingToggle
                 deviceCard
             }
         }
         .padding(.horizontal, SettingsStyle.pagePadding)
         .frame(height: SettingsStyle.pageHeaderHeight)
     }
+
+    private var mappingToggle: some View {
+        Toggle(model.mappingStatus.rawValue, isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }))
+            .toggleStyle(SettingsSwitchStyle()).controlSize(.small).font(SettingsStyle.Typography.body)
+            .fixedSize()
+            .help("仅选中的手柄生效。关闭后可从此处或菜单栏恢复。")
+            .accessibilityLabel("手柄映射，\(model.mappingStatus.rawValue)")
+    }
+
     private var stickModeStatus: some View {
         let side = model.controllerProfile.side
         let mode = model.currentStickMode(for: side)
@@ -211,10 +219,14 @@ struct DashboardView: View {
             Text(mode.label)
         }
         .font(SettingsStyle.Typography.caption.weight(.medium))
-        .foregroundStyle(mode == .pointer ? model.colorMode.palette.selectionTint : .secondary)
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(mode == .pointer ? model.colorMode.palette.selectionTint.opacity(0.10) : SettingsStyle.subtle,
-                    in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .foregroundStyle(mode == .pointer ? model.colorMode.palette.selectionTint : SettingsStyle.secondaryLabel)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(mode == .pointer ? model.colorMode.palette.selectionBackground : SettingsStyle.libraryBackground,
+                    in: .rect(cornerRadius: SettingsStyle.controlRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.controlRadius).strokeBorder(SettingsStyle.workspaceDivider)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("当前摇杆模式")
         .accessibilityValue("当前手柄，\(mode.label)")
@@ -224,18 +236,20 @@ struct DashboardView: View {
     private var deviceCard: some View {
         ControllerDeviceMenu(model: model) {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Image(systemName: "gamecontroller").font(.system(size: 20)).foregroundStyle(.secondary)
+                Image(systemName: "gamecontroller").foregroundStyle(SettingsStyle.secondaryLabel)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(model.controllerTitle).font(SettingsStyle.Typography.body.weight(.semibold))
+                    Text(model.controllerTitle).font(SettingsStyle.Typography.body.weight(.semibold)).lineLimit(1)
                     HStack(spacing: 6) {
                         selectedControllerConnectionDot
                         Text(model.selectedDeviceReady ? "已连接" : "未连接")
+                            .foregroundStyle(model.selectedDeviceReady ? SettingsStyle.Status.successText : .secondary)
                         if let device = model.selectedDevice, device.ready, let battery = device.battery,
                            let label = device.batteryLabel {
                             Image(systemName: batterySymbol(for: battery))
                             Text(label)
                         }
-                    }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                    }.font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
                 }
                 Image(systemName: "chevron.down")
                     .font(SettingsStyle.Typography.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -244,13 +258,11 @@ struct DashboardView: View {
             .foregroundStyle(.primary)
             .padding(.horizontal, SettingsStyle.controlPadding)
             .padding(.vertical, 6)
-            .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
-            .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
         }.fixedSize().help("更换手柄；仅选中的手柄生效")
     }
     private var selectedControllerConnectionDot: some View {
         Circle()
-            .fill(model.selectedDeviceReady ? Color.green : Color.secondary)
+            .fill(model.selectedDeviceReady ? SettingsStyle.Status.success : Color.secondary)
             .frame(width: 6, height: 6)
             .accessibilityHidden(true)
     }
@@ -270,6 +282,8 @@ struct DashboardView: View {
                 guard model.duplicateProfile(id) != nil else { return }
                 model.page = .mapping
                 renameProfile(model.selectedProfile)
+            } onRename: { profile in
+                renameProfile(profile)
             }
         case .macros: MacrosPage(model: model)
         case .phrases: PhrasesPage(model: model)
@@ -284,22 +298,23 @@ struct DashboardView: View {
     }
 
     private var mappingFooter: some View {
-        HStack(spacing: SettingsStyle.Spacing.groups) {
-            Button("连接与摇杆") { model.page = .connection }
+        HStack(spacing: SettingsStyle.Spacing.controls) {
             if !model.accessibility {
                 Button("授权辅助功能", action: model.requestAccessibility).controlSize(.small)
             }
-            Spacer()
+            Spacer(minLength: SettingsStyle.Spacing.inline)
             Button("设置全局按键") {
                 revealGlobalButtons = true
                 model.page = .connection
             }
-            Button("常用语") { model.page = .phrases }
-            Button("管理方案") { model.page = .profiles }
+            Button("恢复默认", role: .destructive) { MappingResetDialog.present(for: model, in: NSApp.keyWindow) }
+                .help("恢复当前方案的默认映射")
         }
         .buttonStyle(SettingsActionButtonStyle())
+        .frame(maxWidth: MappingPage.maximumWidth)
         .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, SettingsStyle.Spacing.inline)
-        .background(SettingsStyle.subtle)
+        .frame(maxWidth: .infinity)
+        .background(SettingsStyle.panelBackground)
         .overlay(alignment: .top) { Divider() }
     }
     private var connectionPage: some View {
@@ -310,8 +325,9 @@ struct DashboardView: View {
                     Text(model.controllerProfile.generation == .first ? "Bluetooth HID · 一代" : "Bluetooth LE · 二代")
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     JoyConArtwork(side: model.controllerProfile.side, pressed: model.pressed,
-                                  onSelect: { _ in }, generation: model.controllerProfile.generation)
-                        .allowsHitTesting(false).padding(.vertical, 16)
+                                  onSelect: nil, generation: model.controllerProfile.generation)
+                        .accessibilityHidden(true)
+                        .padding(.vertical, 18).frame(maxWidth: .infinity)
                     ControllerDeviceMenu(model: model) {
                         HStack(spacing: SettingsStyle.Spacing.controls) {
                             Text(model.controllerTitle).lineLimit(1)
@@ -320,10 +336,8 @@ struct DashboardView: View {
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                         }.font(SettingsStyle.Typography.body).foregroundStyle(.primary)
                             .padding(10).frame(height: 36)
-                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.10)) }
                     }
-                    Text("可连接多个手柄，只有选中的一只生效。")
+                    Text("仅选中的手柄生效。")
                         .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                 }
             }
@@ -349,19 +363,19 @@ struct DashboardView: View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
             SettingsPanel {
                 HStack(spacing: 12) {
-                    Label("连接信息", systemImage: "antenna.radiowaves.left.and.right").font(SettingsStyle.Typography.panelTitle)
+                    SettingsPanelHeading(title: "连接信息", symbol: "antenna.radiowaves.left.and.right")
                     Spacer(minLength: 0)
                     Button("重新扫描", action: model.rescan)
                     Button("打开蓝牙设置", action: model.openBluetoothSettings)
                 }.controlSize(.small)
                 HStack {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("选中手柄").foregroundStyle(.secondary)
+                        Text("当前手柄").foregroundStyle(.secondary)
                         HStack(spacing: 6) {
                             selectedControllerConnectionDot
                             Text(model.selectedDeviceReady ? "已连接" : "等待连接")
                         }
-                            .foregroundStyle(model.selectedDeviceReady ? Color.green : Color.secondary)
+                            .foregroundStyle(model.selectedDeviceReady ? SettingsStyle.Status.successText : Color.secondary)
                     }
                     Spacer()
                     VStack(alignment: .leading, spacing: 6) {
@@ -377,10 +391,15 @@ struct DashboardView: View {
                     }
                 }.font(SettingsStyle.Typography.body)
                 Divider()
-                Text(model.hidStatus).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
-                Text(model.bleStatus).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(model.hidStatus)
+                    Text(model.bleStatus)
+                }
+                .font(SettingsStyle.Typography.caption)
+                .foregroundStyle(SettingsStyle.secondaryLabel)
+                .textSelection(.enabled)
             }
-            SettingsPanel("手柄设备", symbol: "gamecontroller") {
+            SettingsPanel("已连接的手柄", symbol: "gamecontroller", spacing: SettingsStyle.Spacing.controls) {
                 let devices = model.connectedDevices
                 if devices.isEmpty {
                     Text("当前没有已连接的手柄。一代可在系统蓝牙中配对，二代可长按 SYNC 后重新扫描。")
@@ -390,8 +409,10 @@ struct DashboardView: View {
                     deviceRow(device)
                     if device.id != devices.last?.id { Divider() }
                 }
-                Text("切换会释放旧手柄的按键。请松开新手柄的按键并让摇杆回中后再操作。断线后保留选择，等待原手柄重连。")
-                    .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !devices.isEmpty {
+                    Text("切换后请松开按键，让摇杆回中。断线后会等待原手柄重连。")
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryLabel)
+                }
             }
             GlobalButtonsPanel(model: model)
                 .id(ScrollTarget.globalButtons)
@@ -423,7 +444,7 @@ struct DashboardView: View {
     }
     private func deviceRow(_ device: ConnectedJoyCon) -> some View {
         HStack(spacing: 12) {
-            Circle().fill(Color.green).frame(width: 6, height: 6)
+            Circle().fill(SettingsStyle.Status.success).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 5) {
                 Text(device.profile.name).font(SettingsStyle.Typography.body.weight(.semibold))
                 Text(device.identitySuffix + " · " + device.status)
@@ -434,6 +455,7 @@ struct DashboardView: View {
                 SettingsStatus(title: "已选中", color: model.colorMode.palette.selectionTint)
             } else {
                 Button("使用此手柄") { model.selectDevice(device.id) }.controlSize(.small)
+                    .accessibilityLabel("使用 \(device.profile.name)，\(device.identitySuffix)")
             }
         }
     }
@@ -464,14 +486,13 @@ struct DashboardView: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 8) {
                             Text("JoyHarness").font(.system(size: 20, weight: .semibold))
-                            Text("用 Joy-Con 操作应用、快捷键和鼠标，让手柄融入日常工作流。")
-                                .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                             Text("支持 Joy-Con 一代、二代 · 仅选中的手柄生效")
                                 .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                             HStack(spacing: SettingsStyle.Spacing.groups) {
                                 Link("项目主页", destination: AppInfo.repository)
                                 Link("项目官网", destination: AppInfo.website)
                             }
+                            .buttonStyle(SettingsLinkStyle(underlined: false))
                             .font(SettingsStyle.Typography.body)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -479,7 +500,7 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("当前版本").foregroundStyle(.secondary)
-                            Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0")
+                            Text(AppInfo.version)
                                 .font(.system(size: 14, weight: .semibold)).monospacedDigit()
                         }.font(SettingsStyle.Typography.body)
                         Text("Intel 或 Apple Silicon · macOS 14 及以上").font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
@@ -487,7 +508,7 @@ struct DashboardView: View {
                     }.frame(width: 300, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)
             }
-            SettingsPanel("权限", symbol: "shield.lefthalf.filled") {
+            SettingsPanel("权限", symbol: "shield.lefthalf.filled", spacing: SettingsStyle.Spacing.controls) {
                 SettingsPermissionRow("蓝牙", detail: "发现并连接 Joy-Con 2", symbol: "antenna.radiowaves.left.and.right",
                                       granted: model.bluetoothGranted) { model.openPrivacy("Privacy_Bluetooth") }
                 Divider()
@@ -497,8 +518,8 @@ struct DashboardView: View {
                 SettingsPermissionRow("辅助功能", detail: "向当前应用发送键盘与鼠标操作", symbol: "hand.raised",
                                       granted: model.accessibility, action: model.requestAccessibility)
             }
-            SettingsPanel("通用", symbol: "gearshape") {
-                SettingsPreference(symbol: "arrow.up.arrow.down", title: "配置导入与导出", detail: "备份全局按键、键位方案、Harness、组合动作、常用语和摇杆设置。") {
+            SettingsPanel("通用", symbol: "gearshape", spacing: SettingsStyle.Spacing.controls) {
+                SettingsPreference(symbol: "arrow.up.arrow.down", title: "配置导入与导出", detail: "备份按键、方案、应用绑定、组合动作、常用语和摇杆设置。") {
                     HStack {
                         Button("导出配置", action: model.exportConfiguration)
                         Button("导入配置", action: model.importConfiguration)
@@ -562,11 +583,17 @@ private struct AppUpdateSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button("检查更新…", action: model.checkForUpdates)
+                Button("检查更新", action: model.checkForUpdates)
                     .disabled(!model.canCheckForUpdates)
                 Button("版本历史") {
                     NSWorkspace.shared.open(AppInfo.repository.appending(path: "releases"))
                 }
+                Spacer(minLength: 0)
+                Toggle("包含预发布版", isOn: $model.includesPrereleases)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.regular)
+                    .fixedSize()
+                    .help("检查更新时包含预发布版本，可能存在尚未解决的问题")
             }
             .controlSize(.small)
             .font(SettingsStyle.Typography.caption)
@@ -592,6 +619,7 @@ private struct AppUpdateSettingsView: View {
 /// Original vector artwork keeps both generations legible without downloaded images.
 struct JoyConArtwork: View {
     static let faceWidth: CGFloat = 130
+    static let faceHeight: CGFloat = 321
 
     let side: JoyConSide
     let pressed: Set<ControllerInput>
@@ -599,27 +627,47 @@ struct JoyConArtwork: View {
     var onHover: ((ControllerInput?) -> Void)? = nil
     var generation: JoyConGeneration = .first
     var showsStickDirections = false
-    private var accent: Color { side == .left ? Style.left : Style.right }
+    var focusedInput: FocusState<ControllerInput?>.Binding? = nil
+    private var sideColor: Color {
+        side == .left ? Color(red: 0.08, green: 0.67, blue: 0.75) : Color(red: 0.97, green: 0.43, blue: 0.38)
+    }
+    private let keyInk = Color(white: 0.12)
     private var isSecondGeneration: Bool { generation == .second }
     var body: some View {
         VStack(spacing: SettingsStyle.Spacing.controls) {
             controllerFace
-                .shadow(color: .black.opacity(0.12), radius: 10, x: 3, y: 6)
+                .shadow(color: .black.opacity(0.24), radius: 5, x: 2, y: 5)
             Text("JOY-CON\(generation == .second ? " 2" : "")  ·  \(side == .left ? "L" : "R")")
-                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                .font(.system(size: 9, weight: .semibold, design: .monospaced)).tracking(1.1)
+                .foregroundStyle(.secondary)
         }
     }
-    // The existing shell provides a common coordinate space for both generations.
+
     private var controllerFace: some View {
-        GeometryReader { _ in
-            ZStack {
-                RoundedRectangle(cornerRadius: 40).fill(accent.gradient)
-                RoundedRectangle(cornerRadius: 40).strokeBorder(.white.opacity(0.3), lineWidth: 1)
-                if side == .left { leftFace } else { rightFace }
-            }
+        let left = side == .left
+        let shell = UnevenRoundedRectangle(topLeadingRadius: left ? 50 : 14,
+                                           bottomLeadingRadius: left ? 54 : 14,
+                                           bottomTrailingRadius: left ? 14 : 54,
+                                           topTrailingRadius: left ? 14 : 50)
+        let graphite = [Color(white: 0.35), Color(white: 0.22), Color(white: 0.14)]
+        return ZStack {
+            shell.fill(isSecondGeneration
+                       ? AnyShapeStyle(LinearGradient(colors: graphite, startPoint: .topLeading, endPoint: .bottomTrailing))
+                       : AnyShapeStyle(sideColor))
+                .overlay {
+                    shell.fill(LinearGradient(colors: [.white.opacity(0.14), .clear, .black.opacity(0.22)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+                .overlay { shell.strokeBorder(.black.opacity(0.45)) }
+                .overlay { shell.strokeBorder(.white.opacity(0.18), lineWidth: 0.8).padding(1) }
+            Capsule().fill(.black.opacity(0.38))
+                .frame(width: 3, height: Self.faceHeight - 28)
+                .position(x: left ? Self.faceWidth - 5 : 5, y: Self.faceHeight / 2)
+            if left { leftFace } else { rightFace }
         }
-        .frame(width: Self.faceWidth, height: 321)
+        .frame(width: Self.faceWidth, height: Self.faceHeight)
     }
+
     private var leftFace: some View {
         ZStack {
             key(.minus, size: 20).position(x: isSecondGeneration ? 101 : 104, y: isSecondGeneration ? 38 : 41)
@@ -669,7 +717,12 @@ struct JoyConArtwork: View {
     @ViewBuilder
     private func control<Label: View>(_ input: ControllerInput, @ViewBuilder label: () -> Label) -> some View {
         if let onSelect {
-            Button { onSelect(input) } label: { label() }.buttonStyle(.plain)
+            let button = Button { onSelect(input) } label: { label() }.buttonStyle(.plain)
+            if let focusedInput {
+                button.focused(focusedInput, equals: input)
+            } else {
+                button
+            }
         } else {
             label()
         }
@@ -680,9 +733,18 @@ struct JoyConArtwork: View {
         let directionOffset = diameter / 2 + 9
         return ZStack {
             control(input) {
-                Circle().fill(pressed.contains(input) ? .white : Color(white: 0.16))
-                    .overlay(Circle().strokeBorder(.white.opacity(0.12), lineWidth: 3).padding(5))
-                    .frame(width: diameter, height: diameter).shadow(color: .black.opacity(0.22), radius: 2, y: 2)
+                ZStack {
+                    Circle().fill(Color(white: 0.10))
+                    Circle().strokeBorder(isSecondGeneration ? sideColor : .black.opacity(0.5), lineWidth: 2)
+                    Circle().fill(LinearGradient(colors: [Color(white: 0.42), keyInk],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .padding(4)
+                    Circle().fill(pressed.contains(input) ? Color.white.gradient : keyInk.gradient)
+                        .overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.8) }
+                        .padding(8)
+                }
+                .frame(width: diameter, height: diameter)
+                .shadow(color: .black.opacity(0.4), radius: 1.8, y: 2)
             }.accessibilityLabel(input.label)
                 .onHover { onHover?($0 ? input : nil) }
                 .anchorPreference(key: JoyConControlBounds.self, value: .bounds) { [input: $0] }
@@ -698,7 +760,7 @@ struct JoyConArtwork: View {
     private func stickDirection(_ input: ControllerInput, symbol: String, x: CGFloat, y: CGFloat) -> some View {
         control(input) {
             Image(systemName: symbol).font(.system(size: 9, weight: .bold))
-                .foregroundStyle(pressed.contains(input) ? accent : .white)
+                .foregroundStyle(pressed.contains(input) ? keyInk : .white)
                 .frame(width: 16, height: 16)
                 .background(pressed.contains(input) ? .white : Color(white: 0.16), in: Circle())
         }.offset(x: x, y: y)
@@ -709,7 +771,7 @@ struct JoyConArtwork: View {
         control(input) {
             Text(input.label)
                 .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(pressed.contains(input) ? accent : .white)
+                .foregroundStyle(pressed.contains(input) ? keyInk : .white)
                 .frame(width: 31, height: 21)
                 .background {
                     if pressed.contains(input) {
@@ -740,7 +802,7 @@ struct JoyConArtwork: View {
                 }
                 Text(input == .leftSL || input == .rightSL ? "SL" : "SR")
                     .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(pressed.contains(input) ? accent : .white)
+                    .foregroundStyle(pressed.contains(input) ? keyInk : .white)
                     .rotationEffect(.degrees(side == .left ? 90 : -90))
             }
             .frame(width: isSecondGeneration ? 18 : 16, height: isSecondGeneration ? 49 : 34)
@@ -762,7 +824,9 @@ struct JoyConArtwork: View {
                 case .minus, .plus:
                     Image(systemName: input == .minus ? "minus" : "plus")
                         .font(.system(size: 15, weight: .black))
-                        .foregroundStyle(fill)
+                        .foregroundStyle(isSecondGeneration && !isPressed ? Color(white: 0.84) : keyInk)
+                        .frame(width: size, height: size)
+                        .background(isPressed ? Color.white : .clear, in: Circle())
                 case .capture, .c:
                     Text(input == .capture ? "○" : "C")
                         .font(.system(size: 10, weight: .semibold))
@@ -772,15 +836,17 @@ struct JoyConArtwork: View {
                     Image(systemName: "house.fill")
                         .font(.system(size: 9, weight: .semibold))
                         .frame(width: size, height: size)
-                        .background(fill, in: Circle())
+                        .background(fill.gradient, in: Circle())
+                        .overlay { Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.7) }
                 default:
                     Text(input.label)
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: size, height: size)
-                        .background(fill, in: Circle())
+                        .background(fill.gradient, in: Circle())
+                        .overlay { Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.7) }
                 }
             }
-            .foregroundStyle(isPressed ? accent : .white)
+            .foregroundStyle(isPressed ? keyInk : .white)
             .frame(width: size, height: size)
             .contentShape(Rectangle())
             .shadow(color: .black.opacity(0.16), radius: 1, y: 2)

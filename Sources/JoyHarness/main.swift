@@ -2,8 +2,20 @@ import AppKit
 import Combine
 import SwiftUI
 
+// Programmatic frame requests, including accessibility resizing, can bypass contentMinSize.
+private final class DashboardWindow: NSWindow {
+    override func setFrame(_ requested: NSRect, display flag: Bool) {
+        let minimum = frameRect(forContentRect: NSRect(origin: .zero, size: SettingsStyle.minimumWindowSize)).size
+        var frame = requested
+        frame.size.width = max(requested.width, minimum.width)
+        frame.size.height = max(requested.height, minimum.height)
+        frame.origin.y += requested.height - frame.height
+        super.setFrame(frame, display: flag)
+    }
+}
+
 @MainActor
-final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var model: DashboardModel?
     private var window: NSWindow?
     private var themeSubscription: AnyCancellable?
@@ -37,7 +49,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         model.onMenuChange = { [weak self] in self?.updateMenu() }
         model.onToggleShortcutReference = { [weak self] in self?.toggleShortcutReference() }
         updateMenu()
-        makeWindow(model)
         if !model.setup.completed { model.presentSetup() }
         model.start()
         if model.openAtLaunch || model.setup.isPresented { showWindow() }
@@ -53,9 +64,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         window.center()
         self.window = window
     }
-    static let defaultWindowSize = CGSize(width: 1120, height: 820)
+    nonisolated static let defaultWindowSize = CGSize(width: 1120, height: 820)
     static func dashboardWindow<Content: View>(rootView: Content, size: CGSize = defaultWindowSize) -> NSWindow {
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+        let window = DashboardWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "JoyHarness"
         window.titleVisibility = .hidden
@@ -75,7 +86,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             NSApplication.shared.appearance = mode.appearance
         }
     }
-    @objc private func showWindow() { NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil) }
+    @objc private func showWindow() {
+        if window == nil, let model { makeWindow(model) }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
     @objc private func showSetup() {
         showWindow()
         guard window?.attachedSheet == nil else { return }
@@ -87,6 +102,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         shortcutReference.toggle(model: model)
     }
     @objc private func rescan() { model?.rescan() }
+    @objc private func restoreDefaultMapping() {
+        guard let model else { return }
+        MappingResetDialog.present(for: model, in: window)
+    }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(restoreDefaultMapping) else { return true }
+        guard let model else { return false }
+        return MappingResetDialog.canPresent(for: model, in: window)
+    }
     @objc private func selectController(_ sender: NSMenuItem) {
         guard let model else { return }
         ControllerDeviceMenuContent.select(sender, model: model)
@@ -95,28 +119,34 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private func updateMenu() {
         guard let model else { return }
         let menu = NSMenu()
-        menu.addItem(withTitle: "JoyHarness · \(model.connectedCount) 个手柄", action: nil, keyEquivalent: "")
+        menu.addItem(.sectionHeader(title: "JoyHarness · \(model.connectedCount) 个手柄"))
         let selected = menu.addItem(withTitle: "当前：" + model.controllerTitle, action: nil, keyEquivalent: "")
+        selected.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil)
         selected.submenu = ControllerDeviceMenuContent.make(model: model, target: self, action: #selector(selectController(_:)))
         let mode = model.currentStickMode(for: model.controllerProfile.side)
-        let mouseModeActive = model.enabled && model.selectedDeviceReady && mode == .pointer
+        let mouseModeActive = model.mappingStatus == .active && mode == .pointer
         if let button = statusItem?.button {
             button.image = mouseModeActive ? BrandAssets.mouseMenuBarIcon : BrandAssets.menuBarIcon
             button.needsDisplay = true
         }
-        let status = model.enabled ? mode.label : "映射已暂停"
+        let status = model.mappingStatus == .active ? mode.label : model.mappingStatus.rawValue
         statusItem?.button?.toolTip = "JoyHarness · \(status)"
-        let modeItem = menu.addItem(withTitle: "当前模式：\(mode.label)", action: nil, keyEquivalent: "")
+        let modeItem = menu.addItem(withTitle: "手柄映射 · \(status)", action: nil, keyEquivalent: "")
         modeItem.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: nil)
         modeItem.isEnabled = false
         menu.addItem(.separator())
-        for (title, action, key) in [("打开主面板", #selector(showWindow), ","),
-                                     (RemoteAction.toggleShortcutReference.label, #selector(toggleShortcutReference), ""),
-                                     ("设置向导…", #selector(showSetup), ""),
-                                     (model.enabled ? "暂停映射" : "恢复映射", #selector(toggleMapping), ""),
-                                     ("重新扫描手柄", #selector(rescan), "")] {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key); item.target = self
+        func addAction(_ title: String, symbol: String, action: Selector, key: String = "") {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = self
         }
+        addAction("打开主面板", symbol: "sidebar.left", action: #selector(showWindow), key: ",")
+        addAction(RemoteAction.toggleShortcutReference.label, symbol: "keyboard", action: #selector(toggleShortcutReference))
+        addAction("设置向导", symbol: "list.number", action: #selector(showSetup))
+        menu.addItem(.separator())
+        addAction(model.enabled ? "暂停映射" : "恢复映射", symbol: model.enabled ? "pause" : "play", action: #selector(toggleMapping))
+        addAction("重新扫描手柄", symbol: "arrow.clockwise", action: #selector(rescan))
+        addAction("恢复当前方案的默认映射", symbol: "arrow.counterclockwise", action: #selector(restoreDefaultMapping))
         menu.addItem(.separator())
         let quit = menu.addItem(withTitle: "退出 JoyHarness", action: #selector(quit), keyEquivalent: "q"); quit.target = self
         statusItem?.menu = menu
@@ -136,6 +166,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
            let application = HarnessApplication.defaults.first(where: { $0.id == arguments[index + 1] }) {
             let id = DefaultKeyProfiles.id(for: application)
             model.selectProfile(id); model.setDefaultProfile(id)
+        }
+        if arguments.contains("--ready") {
+            model.accessibility = true
+            model.inputMonitoring = true
+            model.bluetoothGranted = true
         }
         if arguments.contains("--populated") {
             model.configuration.harnesses.append(.init(applicationPath: "/System/Applications/Notes.app", bundleID: "com.apple.Notes", profileID: model.selectedProfileID))
@@ -160,7 +195,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             }
         }
         if let index = arguments.firstIndex(of: "--color-mode"), index + 1 < arguments.count,
-           let mode = AppColorMode(rawValue: arguments[index + 1]) {
+           let mode = AppColorMode(identifier: arguments[index + 1]) {
             model.colorMode = mode
         }
         let dark = arguments.contains("--dark")
@@ -191,7 +226,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if macroTagPreview {
             let manager = NSHostingView(rootView: MacroTagManagementSheet(model: model)
                 .background(Color(nsColor: .windowBackgroundColor))
-                .environment(\.appColorMode, model.colorMode)
+                .appColorMode(model.colorMode)
                 .environment(\.colorScheme, dark ? .dark : .light))
             manager.appearance = window.appearance
             manager.frame.size = manager.fittingSize
@@ -254,19 +289,24 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
             guard let editorView = window.attachedSheet?.contentView else { throw RenderFailure.sheet }
             try render(editorView, to: directory.appendingPathComponent("mapping-editor.png"))
+            model.macroBindingRequest = nil
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while window.attachedSheet != nil && Date() < deadline {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            guard window.attachedSheet == nil else { throw RenderFailure.sheet }
         }
         if arguments.contains("--voice-editor-preview"), let input = model.voiceInput {
             let editor = NSHostingView(rootView: VoiceButtonEditor(model: model, input: input)
-                .environment(\.appColorMode, model.colorMode)
+                .appColorMode(model.colorMode)
                 .environment(\.colorScheme, dark ? .dark : .light))
             editor.appearance = window.appearance
             editor.frame.size = editor.fittingSize
             try render(editor, to: directory.appendingPathComponent("voice-editor.png"))
             let shortcut = model.voiceButton.shortcut
             let picker = NSHostingView(rootView: VoiceShortcutSelectionPanel(mode: shortcut.mode, selection: shortcut.keys) { _ in }
-                .environment(\.appColorMode, model.colorMode)
-                .environment(\.colorScheme, dark ? .dark : .light)
-                .tint(model.colorMode.palette.selectionTint))
+                .appColorMode(model.colorMode)
+                .environment(\.colorScheme, dark ? .dark : .light))
             picker.appearance = window.appearance
             picker.frame.size = picker.fittingSize
             try render(picker, to: directory.appendingPathComponent("voice-shortcut-picker.png"))
@@ -320,8 +360,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             let view = NSHostingView(rootView: MappingEditor(model: model, input: input, gesture: .single,
                                                              actionFilter: .constant(.all),
                                                              showsKeyboardInPreview: showingKeyboard)
-                .environment(\.appColorMode, model.colorMode)
-                .environment(\.colorScheme, dark ? .dark : .light).tint(model.colorMode.palette.selectionTint))
+                .appColorMode(model.colorMode)
+                .environment(\.colorScheme, dark ? .dark : .light))
             let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
             sheet.isReleasedWhenClosed = false
             sheet.appearance = parent.appearance
